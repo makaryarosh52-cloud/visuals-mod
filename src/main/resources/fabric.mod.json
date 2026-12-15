@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "visualsplus",
+  "version": "${version}",
+  "name": "Visuals+",
+  "description": "Client-side visual modules: TargetESP, JumpCircles and a modular HUD with a simple ClickGUI.",
+  "authors": ["Visuals+"],
+  "environment": "client",
+  "entrypoints": {
+    "client": ["ru.visualsplus.VisualsPlusClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.10",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

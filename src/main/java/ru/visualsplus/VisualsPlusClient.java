@@ -1,0 +1,56 @@
+package ru.visualsplus;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.util.ActionResult;
+import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ru.visualsplus.gui.ClickGuiScreen;
+import ru.visualsplus.module.ModuleManager;
+
+public class VisualsPlusClient implements ClientModInitializer {
+    public static final String MOD_ID = "visualsplus";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    private static KeyBinding clickGuiKey;
+
+    @Override
+    public void onInitializeClient() {
+        ModuleManager.init();
+
+        clickGuiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.visualsplus.clickgui",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_RIGHT_SHIFT,
+                "category.visualsplus"
+        ));
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (clickGuiKey.wasPressed()) {
+                if (client.player != null && client.currentScreen == null) {
+                    client.setScreen(new ClickGuiScreen());
+                }
+            }
+            ModuleManager.onTick(client);
+        });
+
+        WorldRenderEvents.LAST.register(ModuleManager::onWorldRender);
+        HudRenderCallback.EVENT.register(ModuleManager::onHudRender);
+
+        // AttackEntityCallback is fired on both sides; only the client one matters here.
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (world.isClient() && entity instanceof LivingEntity living) {
+                ModuleManager.onAttack(living);
+            }
+            return ActionResult.PASS;
+        });
+    }
+}
