@@ -3,12 +3,15 @@
   "id": "visualsplus",
   "version": "${version}",
   "name": "Visuals+",
-  "description": "Client-side visual modules: TargetESP, JumpCircles and a modular HUD with a simple ClickGUI.",
+  "description": "Client-side visual modules: TargetESP, BlockOverlay, Fullbright, CustomCrosshair, TargetHUD, InventoryHUD and more with a configurable ClickGUI and JSON config.",
   "authors": ["Visuals+"],
   "environment": "client",
   "entrypoints": {
     "client": ["ru.visualsplus.VisualsPlusClient"]
   },
+  "mixins": [
+    "visualsplus.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.16.10",
     "minecraft": "~1.21.4",

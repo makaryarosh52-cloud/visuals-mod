@@ -81,6 +81,60 @@ public final class ColorUtil {
         return (Math.round(r * 255f) << 16) | (Math.round(g * 255f) << 8) | Math.round(b * 255f);
     }
 
+    /**
+     * Rotates the hue of an RGB colour by {@code delta} (0..1 = full wheel)
+     * while keeping its saturation and brightness.
+     */
+    public static int shiftHue(int rgb, float delta) {
+        float r = ((rgb >> 16) & 0xFF) / 255f;
+        float g = ((rgb >> 8) & 0xFF) / 255f;
+        float b = (rgb & 0xFF) / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float chroma = max - min;
+        if (chroma < 0.0001f) {
+            return rgb & 0xFFFFFF;
+        }
+        float hue;
+        if (max == r) {
+            hue = ((g - b) / chroma) % 6f;
+        } else if (max == g) {
+            hue = (b - r) / chroma + 2f;
+        } else {
+            hue = (r - g) / chroma + 4f;
+        }
+        hue /= 6f;
+        if (hue < 0f) {
+            hue += 1f;
+        }
+        float saturation = chroma / max;
+        return hsvToRgb(hue + delta, saturation, max);
+    }
+
+    /**
+     * Returns the hue (0..1) of an RGB colour, used by the ClickGUI hue strip.
+     */
+    public static float rgbToHue(int rgb) {
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        int delta = max - min;
+        if (delta == 0) {
+            return 0f;
+        }
+        float hue;
+        if (max == r) {
+            hue = ((g - b) / (float) delta) / 6f;
+        } else if (max == g) {
+            hue = (2f + (b - r) / (float) delta) / 6f;
+        } else {
+            hue = (4f + (r - g) / (float) delta) / 6f;
+        }
+        return hue - (float) Math.floor(hue);
+    }
+
     public static float clamp01(float value) {
         return Math.max(0f, Math.min(1f, value));
     }

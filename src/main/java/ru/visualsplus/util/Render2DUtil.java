@@ -51,6 +51,41 @@ public final class Render2DUtil {
     }
 
     /**
+     * Draws a rounded shape with a horizontal colour gradient from
+     * {@code leftColor} to {@code rightColor}.
+     */
+    public static void fillRoundedGradient(DrawContext context, float x, float y, float width, float height,
+                                           float radius, int leftColor, int rightColor) {
+        if (width <= 0f || height <= 0f) {
+            return;
+        }
+        int xi = Math.round(x);
+        int yi = Math.round(y);
+        int wi = Math.max(1, Math.round(width));
+        int hi = Math.max(1, Math.round(height));
+        int r = Math.max(0, Math.min(Math.round(radius), Math.min(wi, hi) / 2));
+        double radiusSq = (double) r * r;
+        for (int column = 0; column < wi; column++) {
+            int inset = 0;
+            if (r > 0) {
+                if (column < r) {
+                    double dx = r - column - 0.5;
+                    inset = r - (int) Math.round(Math.sqrt(Math.max(0.0, radiusSq - dx * dx)));
+                } else if (column >= wi - r) {
+                    double dx = column - (wi - r) + 0.5;
+                    inset = r - (int) Math.round(Math.sqrt(Math.max(0.0, radiusSq - dx * dx)));
+                }
+            }
+            int color = ColorUtil.lerpColor(leftColor, rightColor, (column + 0.5f) / wi);
+            if (inset == 0) {
+                context.fill(xi + column, yi, xi + column + 1, yi + hi, color);
+            } else if (hi - inset * 2 > 0) {
+                context.fill(xi + column, yi + inset, xi + column + 1, yi + hi - inset, color);
+            }
+        }
+    }
+
+    /**
      * Horizontal accent bar that follows the Visuals+ cyan/violet/pink palette.
      */
     public static void gradientBar(DrawContext context, float x, float y, float width, float height, float phase) {

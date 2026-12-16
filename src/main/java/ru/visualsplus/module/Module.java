@@ -4,6 +4,11 @@ import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.RenderTickCounter;
+import ru.visualsplus.module.setting.Setting;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Base class for every toggleable feature of the mod.
@@ -13,6 +18,7 @@ public abstract class Module {
     private final String description;
     private final Category category;
     private final int accentRgb;
+    private final List<Setting<?>> settings = new ArrayList<>();
     private boolean enabled;
 
     protected Module(String name, String description, Category category, int accentRgb, boolean enabledByDefault) {
@@ -64,19 +70,26 @@ public abstract class Module {
         ModuleManager.onModuleStateChanged();
     }
 
+    public List<Setting<?>> getSettings() {
+        return Collections.unmodifiableList(settings);
+    }
+
+    public boolean hasSettings() {
+        return !settings.isEmpty();
+    }
+
+    protected <T extends Setting<?>> T addSetting(T setting) {
+        setting.attach(this);
+        settings.add(setting);
+        return setting;
+    }
+
     /**
-     * Applies a persisted value without writing the config back.
+     * Called by settings after a user edit. Saves are debounced by
+     * {@link ModuleManager} so dragging a slider does not hammer the disk.
      */
-    void applyConfig(boolean value) {
-        if (this.enabled == value) {
-            return;
-        }
-        this.enabled = value;
-        if (value) {
-            onEnable();
-        } else {
-            onDisable();
-        }
+    public void onSettingChanged() {
+        ModuleManager.onSettingChanged();
     }
 
     protected void onEnable() {
