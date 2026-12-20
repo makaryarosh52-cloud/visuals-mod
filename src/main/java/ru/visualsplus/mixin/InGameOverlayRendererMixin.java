@@ -23,8 +23,8 @@ public abstract class InGameOverlayRendererMixin {
      * NoRender / RenderTweaks: removes the screen fire overlay while burning.
      */
     @Inject(method = "renderFireOverlay", at = @At("HEAD"), cancellable = true, require = 0)
-    private static void visualsplus$hideFireOverlay(MinecraftClient client, MatrixStack matrices,
-                                                     VertexConsumerProvider vertexConsumers, CallbackInfo ci) {
+    private static void visualsplus$hideFireOverlay(MatrixStack matrices, VertexConsumerProvider vertexConsumers, CallbackInfo ci
+) {
         NoRender noRender = ModuleManager.get(NoRender.class);
         if (noRender != null && noRender.hideFireOverlay()) {
             ci.cancel();
