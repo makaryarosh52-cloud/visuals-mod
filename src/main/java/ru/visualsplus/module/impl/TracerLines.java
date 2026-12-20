@@ -85,7 +85,7 @@ public final class TracerLines extends Module {
 
         float range = rangeSetting.getFloat();
         double rangeSq = (double) range * range;
-        float tickDelta = context.tickDelta();
+        float tickDelta = context.tickCounter().getTickDelta(true);
         float follow = 1f - (float) Math.exp(-dt * 16f);
 
         seen.clear();

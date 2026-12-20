@@ -89,7 +89,7 @@ public final class WorldParticles extends Module {
 
         // Interpolate the centre between ticks so the particle field follows the
         // player smoothly instead of stepping once per tick.
-        Vec3d center = ClientCompat.getLerpedPos(player, context.tickDelta());
+        Vec3d center = ClientCompat.getLerpedPos(player, context.tickCounter().getTickDelta(true));
         double playerX = center.x;
         double playerY = center.y;
         double playerZ = center.z;

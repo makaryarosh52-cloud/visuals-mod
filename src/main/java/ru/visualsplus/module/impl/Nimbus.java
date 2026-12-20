@@ -46,7 +46,7 @@ public final class Nimbus extends Module {
         }
 
         Vec3d camera = context.camera().getPos();
-        Vec3d head = ClientCompat.getLerpedPos(player, context.tickDelta());
+        Vec3d head = ClientCompat.getLerpedPos(player, context.tickCounter().getTickDelta(true));
 
         double time = (System.nanoTime() - startNanos) / 1_000_000_000.0;
         float pulse = (float) Math.sin(time * pulseSpeedSetting.getFloat());

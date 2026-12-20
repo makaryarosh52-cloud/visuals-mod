@@ -78,7 +78,7 @@ public final class HitColor extends Module {
 
         long now = System.nanoTime();
         Vec3d camera = context.camera().getPos();
-        float tickDelta = context.tickDelta();
+        float tickDelta = context.tickCounter().getTickDelta(true);
         int rgb = color.getColor();
         boolean drawFill = fill.get();
 

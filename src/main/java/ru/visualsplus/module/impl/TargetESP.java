@@ -173,7 +173,7 @@ public final class TargetESP extends Module {
 
         // Tick-interpolated feet position keeps the highlight glued to the
         // rendered entity hitbox at any FPS.
-        float tickDelta = context.tickDelta();
+        float tickDelta = context.tickCounter().getTickDelta(true);
         Vec3d feet = ClientCompat.getLerpedPos(drawTarget, tickDelta);
         float targetWidth = drawTarget.getWidth();
         float targetHeight = drawTarget.getHeight();

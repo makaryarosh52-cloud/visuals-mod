@@ -93,7 +93,7 @@ public final class Trails extends Module {
 
         // Interpolated feet position, lifted to the legs so the ribbon follows
         // the player's movement smoothly on every frame.
-        Vec3d lerped = ClientCompat.getLerpedPos(player, context.tickDelta());
+        Vec3d lerped = ClientCompat.getLerpedPos(player, context.tickCounter().getTickDelta(true));
         double px = lerped.x;
         double py = lerped.y + player.getHeight() * LEG_HEIGHT_FACTOR;
         double pz = lerped.z;

@@ -92,7 +92,7 @@ public final class ItemHighlighter extends Module {
 
         float range = rangeSetting.getFloat();
         double rangeSq = (double) range * range;
-        float tickDelta = context.tickDelta();
+        float tickDelta = context.tickCounter().getTickDelta(true);
 
         seen.clear();
         for (Entity entity : client.world.getEntities()) {

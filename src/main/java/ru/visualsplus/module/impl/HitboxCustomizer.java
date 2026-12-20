@@ -43,7 +43,7 @@ public final class HitboxCustomizer extends Module {
         }
 
         Vec3d camera = context.camera().getPos();
-        float tickDelta = context.tickDelta();
+        float tickDelta = context.tickCounter().getTickDelta(true);
         int rgb = color.getColor();
         float colorAlpha = color.getAlphaProgress();
         float width = thickness.getFloat();

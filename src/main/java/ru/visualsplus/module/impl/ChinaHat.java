@@ -60,7 +60,7 @@ public final class ChinaHat extends Module {
         Vec3d camera = context.camera().getPos();
         // Interpolate the head position between ticks so the hat does not jitter
         // or lag behind while walking, sprinting or jumping.
-        Vec3d head = ClientCompat.getLerpedPos(player, context.tickDelta());
+        Vec3d head = ClientCompat.getLerpedPos(player, context.tickCounter().getTickDelta(true));
         float cx = (float) (head.x - camera.x);
         float baseY = (float) (head.y + player.getHeight() + 0.035 - camera.y);
         float cz = (float) (head.z - camera.z);
