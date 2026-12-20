@@ -1,7 +1,7 @@
 package ru.visualsplus.mixin;
 
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.render.InGameOverlayRenderer;
+import net.minecraft.client.gui.hud.InGameOverlayRenderer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.math.MatrixStack;
 import org.spongepowered.asm.mixin.Mixin;
