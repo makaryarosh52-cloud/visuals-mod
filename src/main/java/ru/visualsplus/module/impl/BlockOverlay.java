@@ -3,6 +3,7 @@ package ru.visualsplus.module.impl;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.BufferBuilder;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
@@ -11,7 +12,7 @@ import org.joml.Matrix4f;
 import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
 import ru.visualsplus.module.setting.ColorSetting;
-import ru.visualsplus.module.setting.NumberSetting;
+import ru.visualsplus.module.setting.SliderSetting;
 import ru.visualsplus.util.ColorUtil;
 import ru.visualsplus.util.WorldRenderUtil;
 
@@ -21,9 +22,9 @@ import ru.visualsplus.util.WorldRenderUtil;
  */
 public final class BlockOverlay extends Module {
     private final ColorSetting colorSetting = addSetting(new ColorSetting("Color", ColorUtil.CYAN));
-    private final NumberSetting fillOpacitySetting = addSetting(new NumberSetting("Fill Opacity", 0.30f, 0f, 1f, 0.02f));
-    private final NumberSetting outlineOpacitySetting = addSetting(new NumberSetting("Outline Opacity", 0.90f, 0f, 1f, 0.02f));
-    private final NumberSetting outlineWidthSetting = addSetting(new NumberSetting("Outline Width", 0.025f, 0.01f, 0.06f, 0.005f));
+    private final SliderSetting fillOpacitySetting = addSetting(new SliderSetting("Fill Opacity", 0.30f, 0f, 1f, 0.02f));
+    private final SliderSetting outlineOpacitySetting = addSetting(new SliderSetting("Outline Opacity", 0.90f, 0f, 1f, 0.02f));
+    private final SliderSetting outlineWidthSetting = addSetting(new SliderSetting("Outline Width", 0.025f, 0.01f, 0.06f, 0.005f));
 
     private BlockPos targetPos;
     private boolean boxInitialized;
@@ -114,46 +115,55 @@ public final class BlockOverlay extends Module {
         float y1 = y0 + 1f + epsilon * 2f;
         float z1 = z0 + 1f + epsilon * 2f;
 
-        Matrix4f matrix = context.matrixStack().peek().getPositionMatrix();
-        BufferBuilder buffer = WorldRenderUtil.beginTranslucentTriangles();
+        MatrixStack matrices = context.matrixStack();
+        WorldRenderUtil.pushPose(matrices);
+        BufferBuilder buffer = null;
+        try {
+            Matrix4f matrix = matrices.peek().getPositionMatrix();
+            buffer = WorldRenderUtil.beginTranslucentTriangles();
 
-        float fillAlpha = fillOpacitySetting.getFloat() * presence * 0.72f;
-        if (fillAlpha > 0.003f) {
-            // -X and +X faces.
-            emitQuad(buffer, matrix, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, currentRgb, fillAlpha);
-            emitQuad(buffer, matrix, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, currentRgb, fillAlpha);
-            // -Y and +Y faces.
-            emitQuad(buffer, matrix, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, currentRgb, fillAlpha);
-            emitQuad(buffer, matrix, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, currentRgb, fillAlpha);
-            // -Z and +Z faces.
-            emitQuad(buffer, matrix, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, currentRgb, fillAlpha);
-            emitQuad(buffer, matrix, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, currentRgb, fillAlpha);
+            float fillAlpha = fillOpacitySetting.getFloat() * presence * 0.72f;
+            if (fillAlpha > 0.003f) {
+                // -X and +X faces.
+                emitQuad(buffer, matrix, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, currentRgb, fillAlpha);
+                emitQuad(buffer, matrix, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, currentRgb, fillAlpha);
+                // -Y and +Y faces.
+                emitQuad(buffer, matrix, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, currentRgb, fillAlpha);
+                emitQuad(buffer, matrix, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, currentRgb, fillAlpha);
+                // -Z and +Z faces.
+                emitQuad(buffer, matrix, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, currentRgb, fillAlpha);
+                emitQuad(buffer, matrix, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, currentRgb, fillAlpha);
+            }
+
+            float outlineAlpha = outlineOpacitySetting.getFloat() * presence;
+            if (outlineAlpha > 0.003f) {
+                int bright = ColorUtil.lerpRgb(currentRgb, 0xFFFFFF, 0.35f);
+                float width = outlineWidthSetting.getFloat();
+                float pulse = 0.92f + 0.08f * (float) Math.sin(now / 1_000_000_000.0 * 4.0);
+
+                // Bottom rectangle.
+                drawGlowSegment(buffer, matrix, x0, y0, z0, x1, y0, z0, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x1, y0, z0, x1, y0, z1, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x1, y0, z1, x0, y0, z1, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x0, y0, z1, x0, y0, z0, width, bright, outlineAlpha * pulse);
+                // Top rectangle.
+                drawGlowSegment(buffer, matrix, x0, y1, z0, x1, y1, z0, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x1, y1, z0, x1, y1, z1, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x1, y1, z1, x0, y1, z1, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x0, y1, z1, x0, y1, z0, width, bright, outlineAlpha * pulse);
+                // Vertical edges.
+                drawGlowSegment(buffer, matrix, x0, y0, z0, x0, y1, z0, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x1, y0, z0, x1, y1, z0, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x1, y0, z1, x1, y1, z1, width, bright, outlineAlpha * pulse);
+                drawGlowSegment(buffer, matrix, x0, y0, z1, x0, y1, z1, width, bright, outlineAlpha * pulse);
+            }
+        } finally {
+            try {
+                WorldRenderUtil.endTranslucentTriangles(buffer);
+            } finally {
+                WorldRenderUtil.popPose(matrices);
+            }
         }
-
-        float outlineAlpha = outlineOpacitySetting.getFloat() * presence;
-        if (outlineAlpha > 0.003f) {
-            int bright = ColorUtil.lerpRgb(currentRgb, 0xFFFFFF, 0.35f);
-            float width = outlineWidthSetting.getFloat();
-            float pulse = 0.92f + 0.08f * (float) Math.sin(now / 1_000_000_000.0 * 4.0);
-
-            // Bottom rectangle.
-            drawGlowSegment(buffer, matrix, x0, y0, z0, x1, y0, z0, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x1, y0, z0, x1, y0, z1, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x1, y0, z1, x0, y0, z1, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x0, y0, z1, x0, y0, z0, width, bright, outlineAlpha * pulse);
-            // Top rectangle.
-            drawGlowSegment(buffer, matrix, x0, y1, z0, x1, y1, z0, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x1, y1, z0, x1, y1, z1, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x1, y1, z1, x0, y1, z1, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x0, y1, z1, x0, y1, z0, width, bright, outlineAlpha * pulse);
-            // Vertical edges.
-            drawGlowSegment(buffer, matrix, x0, y0, z0, x0, y1, z0, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x1, y0, z0, x1, y1, z0, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x1, y0, z1, x1, y1, z1, width, bright, outlineAlpha * pulse);
-            drawGlowSegment(buffer, matrix, x0, y0, z1, x0, y1, z1, width, bright, outlineAlpha * pulse);
-        }
-
-        WorldRenderUtil.endTranslucentTriangles(buffer);
     }
 
     private static void emitQuad(BufferBuilder buffer, Matrix4f matrix,

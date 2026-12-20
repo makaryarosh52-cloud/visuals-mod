@@ -6,20 +6,22 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.RenderTickCounter;
 import ru.visualsplus.config.ConfigSystem;
 import ru.visualsplus.gui.ClickGuiScreen;
+import ru.visualsplus.gui.HudElement;
 import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
 import ru.visualsplus.module.setting.ColorSetting;
 import ru.visualsplus.module.setting.ModeSetting;
-import ru.visualsplus.module.setting.NumberSetting;
+import ru.visualsplus.module.setting.SliderSetting;
 import ru.visualsplus.util.ClientCompat;
 import ru.visualsplus.util.ColorUtil;
 import ru.visualsplus.util.Render2DUtil;
 
 /**
  * Translucent inventory card: armour slots, the main inventory grid and the
- * hotbar. Its position can be changed by dragging the preview in the ClickGUI.
+ * hotbar. Its position can be changed by dragging the preview in the ClickGUI
+ * and its size scales together with all bounds calculations.
  */
-public final class InventoryHUD extends Module {
+public final class InventoryHUD extends Module implements HudElement {
     public static final String HUD_ID = "InventoryHUD";
     private static final float DEFAULT_X = 0.80f;
     private static final float DEFAULT_Y = 0.66f;
@@ -32,12 +34,28 @@ public final class InventoryHUD extends Module {
     private static final String[] ARMOR_GLYPHS = {"H", "C", "L", "B"};
 
     private final ColorSetting accentSetting = addSetting(new ColorSetting("Accent", ColorUtil.GREEN));
-    private final NumberSetting opacitySetting = addSetting(new NumberSetting("Opacity", 0.72f, 0.25f, 0.95f, 0.01f));
+    private final SliderSetting opacitySetting = addSetting(new SliderSetting("Opacity", 0.72f, 0.25f, 0.95f, 0.01f));
+    private final SliderSetting scaleSetting = addSetting(new SliderSetting("Scale", 1.0f, 0.5f, 2.5f, 0.05f));
     private final ModeSetting layoutSetting = addSetting(new ModeSetting(
             "Layout", "Full", "Full", "Inventory", "Hotbar"));
 
     public InventoryHUD() {
         super("InventoryHUD", "Translucent inventory and armour HUD block", Category.HUD, ColorUtil.GREEN, true);
+    }
+
+    @Override
+    public String getHudId() {
+        return HUD_ID;
+    }
+
+    @Override
+    public float getHudScale() {
+        return scaleSetting.getFloat();
+    }
+
+    @Override
+    public void setHudScale(float scale) {
+        scaleSetting.setFloat(scale);
     }
 
     private boolean isFull() {
@@ -48,6 +66,10 @@ public final class InventoryHUD extends Module {
         return layoutSetting.is("Hotbar");
     }
 
+    /**
+     * Unscaled logical width of the card (the whole card is drawn inside a
+     * matrix scaled by {@link #getHudScale()}).
+     */
     public int getHudWidth() {
         int width = PAD * 2 + SLOT * 9;
         if (isFull()) {
@@ -56,40 +78,71 @@ public final class InventoryHUD extends Module {
         return width;
     }
 
+    /**
+     * Unscaled logical height of the card.
+     */
     public int getHudHeight() {
         int gridHeight = isHotbarOnly() ? SLOT : SLOT * 3 + HOTBAR_GAP + SLOT;
         return PAD * 2 + TITLE + gridHeight;
     }
 
-    /**
-     * Returns {x, y, width, height} in scaled GUI coordinates.
-     */
-    public int[] getHudBounds(int screenWidth, int screenHeight) {
-        int width = getHudWidth();
-        int height = getHudHeight();
-        float[] stored = ConfigSystem.getHudPosition(HUD_ID, DEFAULT_X, DEFAULT_Y);
-        int travelX = Math.max(0, screenWidth - width);
-        int travelY = Math.max(0, screenHeight - height);
-        int x = Math.round(ColorUtil.clamp01(stored[0]) * travelX);
-        int y = Math.round(ColorUtil.clamp01(stored[1]) * travelY);
-        return new int[]{x, y, width, height};
+    public int getScaledHudWidth() {
+        float scale = safeScale();
+        return Math.max(1, Math.round(getHudWidth() * scale));
     }
 
+    public int getScaledHudHeight() {
+        float scale = safeScale();
+        return Math.max(1, Math.round(getHudHeight() * scale));
+    }
+
+    private float safeScale() {
+        float scale = scaleSetting.getFloat();
+        return Float.isFinite(scale) && scale > 0.01f ? scale : 1f;
+    }
+
+    /**
+     * Returns {x, y, width, height} in scaled GUI coordinates. Positions saved
+     * by older versions as 0..1 fractions are still honored; new drags store
+     * absolute GUI coordinates so resizing the Scale never shifts the widget
+     * unexpectedly.
+     */
+    @Override
+    public int[] getHudBounds(int screenWidth, int screenHeight) {
+        int scaledWidth = getScaledHudWidth();
+        int scaledHeight = getScaledHudHeight();
+        float[] stored = ConfigSystem.getHudPosition(HUD_ID, DEFAULT_X, DEFAULT_Y, true);
+        boolean normalized = ConfigSystem.isHudNormalized(HUD_ID);
+        int travelX = Math.max(0, screenWidth - scaledWidth);
+        int travelY = Math.max(0, screenHeight - scaledHeight);
+        int x;
+        int y;
+        if (normalized) {
+            x = Math.round(ColorUtil.clamp01(stored[0]) * travelX);
+            y = Math.round(ColorUtil.clamp01(stored[1]) * travelY);
+        } else {
+            x = Math.max(0, Math.min(travelX, Math.round(stored[0])));
+            y = Math.max(0, Math.min(travelY, Math.round(stored[1])));
+        }
+        return new int[]{x, y, scaledWidth, scaledHeight};
+    }
+
+    @Override
     public void setHudTopLeft(int left, int top, int screenWidth, int screenHeight) {
-        int width = getHudWidth();
-        int height = getHudHeight();
-        int travelX = Math.max(1, screenWidth - width);
-        int travelY = Math.max(1, screenHeight - height);
-        ConfigSystem.setHudPosition(HUD_ID,
-                ColorUtil.clamp01(left / (float) travelX),
-                ColorUtil.clamp01(top / (float) travelY));
+        int scaledWidth = getScaledHudWidth();
+        int scaledHeight = getScaledHudHeight();
+        int travelX = Math.max(0, screenWidth - scaledWidth);
+        int travelY = Math.max(0, screenHeight - scaledHeight);
+        int clampedLeft = Math.max(0, Math.min(travelX, left));
+        int clampedTop = Math.max(0, Math.min(travelY, top));
+        ConfigSystem.setHudPosition(HUD_ID, clampedLeft, clampedTop);
         onSettingChanged();
     }
 
     @Override
     public void onHudRender(DrawContext context, RenderTickCounter tickCounter) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.world == null || client.options.hudHidden) {
+        if (client == null || client.player == null || client.world == null || client.options.hudHidden) {
             return;
         }
         if (client.currentScreen instanceof ClickGuiScreen) {
@@ -98,23 +151,35 @@ public final class InventoryHUD extends Module {
         renderHud(context, client, false);
     }
 
-    public void renderPreview(DrawContext context, MinecraftClient client) {
-        if (client.player == null || client.world == null) {
+    @Override
+    public void renderHudPreview(DrawContext context, MinecraftClient client) {
+        if (client == null || client.player == null || client.world == null) {
             return;
         }
         renderHud(context, client, true);
     }
 
     private void renderHud(DrawContext context, MinecraftClient client, boolean preview) {
-        TextRenderer font = client.textRenderer;
         int screenWidth = context.getScaledWindowWidth();
         int screenHeight = context.getScaledWindowHeight();
         int[] bounds = getHudBounds(screenWidth, screenHeight);
-        int x = bounds[0];
-        int y = bounds[1];
-        int width = bounds[2];
-        int height = bounds[3];
+        float scale = safeScale();
+        boolean pushed = Render2DUtil.beginScaled(context, bounds[0], bounds[1], scale);
+        float x = pushed ? 0f : bounds[0];
+        float y = pushed ? 0f : bounds[1];
+        try {
+            drawHud(context, client, client.textRenderer, x, y, preview);
+        } finally {
+            if (pushed) {
+                Render2DUtil.endScaled(context);
+            }
+        }
+    }
 
+    private void drawHud(DrawContext context, MinecraftClient client, TextRenderer font,
+                         float x, float y, boolean preview) {
+        int width = getHudWidth();
+        int height = getHudHeight();
         float opacity = opacitySetting.getFloat();
         int accent = accentSetting.getColor();
         int bodyAlpha = Math.round(opacity * 255f);
@@ -130,13 +195,14 @@ public final class InventoryHUD extends Module {
 
         int titleColor = ColorUtil.argb(accent, Math.round(120f + opacity * 120f));
         Render2DUtil.drawText(context, font, "INVENTORY", x + PAD, y + 4f, titleColor, false);
-        context.fill(x + PAD, y + PAD + TITLE - 2, x + width - PAD, y + PAD + TITLE - 1,
+        context.fill(Math.round(x + PAD), Math.round(y + PAD + TITLE - 2),
+                Math.round(x + width - PAD), Math.round(y + PAD + TITLE - 1),
                 ColorUtil.argb(accent, Math.round(70f * opacity)));
 
         boolean full = isFull();
         boolean hotbarOnly = isHotbarOnly();
-        int gridX = x + PAD + (full ? SLOT + ARMOR_GAP : 0);
-        int gridY = y + PAD + TITLE;
+        int gridX = Math.round(x) + PAD + (full ? SLOT + ARMOR_GAP : 0);
+        int gridY = Math.round(y) + PAD + TITLE;
         Object inventory = ClientCompat.getInventory(client.player);
 
         int slotBorder = ColorUtil.argb(0xFFFFFF, Math.round(opacity * 42f));

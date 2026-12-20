@@ -8,23 +8,30 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import ru.visualsplus.module.ModuleManager;
+import ru.visualsplus.module.impl.CustomHand;
 import ru.visualsplus.module.impl.SwingAnimation;
 
 @Mixin(HeldItemRenderer.class)
 public abstract class HeldItemRendererMixin {
     /**
-     * SwingAnimation: replaces the vanilla item-swing transform.
+     * CustomHand: applies per-hand position, rotation and scale right after the
+     * vanilla equip offset, so the transform is relative to the hand origin.
      */
-    @Inject(method = "applyItemArmAttackTransform", at = @At("HEAD"), cancellable = true, require = 0)
-    private void visualsplus$customItemSwing(MatrixStack matrices, Arm arm, float swingProgress, CallbackInfo ci) {
-        applyCustomSwing(matrices, arm, swingProgress, ci);
+    @Inject(method = "applyEquipOffset", at = @At("TAIL"), require = 0)
+    private void visualsplus$customHandTransform(MatrixStack matrices, Arm arm, float equipProgress, CallbackInfo ci) {
+        CustomHand customHand = ModuleManager.get(CustomHand.class);
+        if (customHand != null && customHand.isEnabled()) {
+            customHand.applyTransform(matrices, arm);
+        }
     }
 
     /**
-     * SwingAnimation: replaces the vanilla empty-hand swing transform.
+     * SwingAnimation: replaces the vanilla item-swing transform. Vanilla
+     * routes held-item rendering (including the default item branch) through
+     * this method, so all held-item swings use the selected animation.
      */
     @Inject(method = "applySwingOffset", at = @At("HEAD"), cancellable = true, require = 0)
-    private void visualsplus$customArmSwing(MatrixStack matrices, Arm arm, float swingProgress, CallbackInfo ci) {
+    private void visualsplus$customItemSwing(MatrixStack matrices, Arm arm, float swingProgress, CallbackInfo ci) {
         applyCustomSwing(matrices, arm, swingProgress, ci);
     }
 

@@ -11,6 +11,29 @@ public final class Render2DUtil {
     }
 
     /**
+     * Begins a scaled local drawing space anchored at ({@code x}, {@code y}).
+     * All subsequent coordinates are interpreted in unscaled logical units and
+     * are scaled around that anchor, so both shapes and text grow together and
+     * stay pixel-aligned at any HUD scale.
+     *
+     * @return {@code true} if the matrix stack was pushed and {@link #endScaled}
+     *         must be called
+     */
+    public static boolean beginScaled(DrawContext context, float x, float y, float scale) {
+        if (!ClientCompat.pushMatrix(context)) {
+            return false;
+        }
+        float safeScale = scale > 0.001f && Float.isFinite(scale) ? scale : 1f;
+        ClientCompat.translateMatrix(context, x, y, 0f);
+        ClientCompat.scaleMatrix(context, safeScale, safeScale, 1f);
+        return true;
+    }
+
+    public static void endScaled(DrawContext context) {
+        ClientCompat.popMatrix(context);
+    }
+
+    /**
      * Draws a filled rectangle with rounded corners.
      * {@link DrawContext#fill} is integer based, so the shape is rasterised row by row.
      */

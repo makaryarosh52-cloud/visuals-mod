@@ -3,10 +3,16 @@
   "package": "ru.visualsplus.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "BackgroundRendererMixin",
+    "BiomeMixin",
+    "ClientWorldMixin",
+    "EntityRenderDispatcherMixin",
     "GameRendererMixin",
     "HeldItemRendererMixin",
     "InGameHudMixin",
+    "InGameOverlayRendererMixin",
     "LivingEntityMixin",
+    "LivingEntityRendererMixin",
     "ParticleManagerMixin"
   ],
   "injectors": {

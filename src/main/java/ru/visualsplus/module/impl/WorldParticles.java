@@ -5,6 +5,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.Camera;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -13,7 +14,8 @@ import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
 import ru.visualsplus.module.setting.ColorSetting;
 import ru.visualsplus.module.setting.ModeSetting;
-import ru.visualsplus.module.setting.NumberSetting;
+import ru.visualsplus.module.setting.SliderSetting;
+import ru.visualsplus.util.ClientCompat;
 import ru.visualsplus.util.ColorUtil;
 import ru.visualsplus.util.ParticleRenderUtil;
 import ru.visualsplus.util.WorldRenderUtil;
@@ -23,25 +25,28 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Ambient glowing particles orbiting around the player: snowflakes, fireflies
- * or sparkle stars. Positions are derived analytically from time, so the
- * effect has no per-particle tick cost.
+ * Ambient 3D particles floating around the player in the configured spawn
+ * radius. Four modes are available: Snowflakes, Fireflies, Stars and Sakura
+ * petals. Positions are derived analytically from time, so the effect has no
+ * per-particle tick cost.
  */
 public final class WorldParticles extends Module {
     private static final float TAU = (float) (Math.PI * 2.0);
 
-    private final ModeSetting mode = addSetting(new ModeSetting("Mode", "Stars", "Stars", "Snowflakes", "Fireflies"));
-    private final NumberSetting count = addSetting(new NumberSetting("Count", 42f, 8f, 120f, 1f));
-    private final NumberSetting size = addSetting(new NumberSetting("Size", 0.09f, 0.03f, 0.30f, 0.01f));
-    private final NumberSetting speed = addSetting(new NumberSetting("Speed", 1.0f, 0.2f, 3.0f, 0.05f));
-    private final NumberSetting radius = addSetting(new NumberSetting("Radius", 6.0f, 2.0f, 14.0f, 0.5f));
-    private final ColorSetting color = addSetting(new ColorSetting("Color", ColorUtil.CYAN));
+    private final ModeSetting mode = addSetting(new ModeSetting("Mode", "Snowflakes",
+            "Snowflakes", "Fireflies", "Stars", "Sakura"));
+    private final SliderSetting count = addSetting(new SliderSetting("Count", 56f, 8f, 200f, 1f));
+    private final SliderSetting radius = addSetting(new SliderSetting("Spawn Radius", 6.0f, 2.0f, 16.0f, 0.5f));
+    private final SliderSetting fallSpeed = addSetting(new SliderSetting("Fall Speed", 1.0f, 0.1f, 4.0f, 0.05f));
+    private final SliderSetting speed = addSetting(new SliderSetting("Speed", 1.0f, 0.2f, 3.0f, 0.05f));
+    private final SliderSetting size = addSetting(new SliderSetting("Size", 0.09f, 0.03f, 0.30f, 0.01f));
+    private final ColorSetting color = addSetting(new ColorSetting("Color", 0xEAF6FF));
 
     private final List<AmbientParticle> particles = new ArrayList<>();
     private final long startNanos = System.nanoTime();
 
     public WorldParticles() {
-        super("WorldParticles", "Ambient glowing particles around you", Category.VISUALS, ColorUtil.CYAN, true);
+        super("WorldParticles", "Ambient particles around you: snowflakes, fireflies, stars or sakura", Category.VISUALS, ColorUtil.CYAN, true);
     }
 
     @Override
@@ -67,65 +72,101 @@ public final class WorldParticles extends Module {
 
         double time = (System.nanoTime() - startNanos) / 1_000_000_000.0;
         float speedValue = speed.getFloat();
+        float fallValue = fallSpeed.getFloat();
         float radiusValue = radius.getFloat();
         float baseSize = size.getFloat();
         int rgb = color.getColor();
         boolean snowflakes = mode.is("Snowflakes");
         boolean fireflies = mode.is("Fireflies");
+        boolean sakura = mode.is("Sakura");
+        boolean falling = snowflakes || sakura;
 
         Camera camera = context.camera();
         Vec3d cameraPos = camera.getPos();
         Quaternionf cameraRotation = camera.getRotation();
         Vector3f right = new Vector3f(1f, 0f, 0f).rotate(cameraRotation);
         Vector3f up = new Vector3f(0f, 1f, 0f).rotate(cameraRotation);
-        Matrix4f matrix = context.matrixStack().peek().getPositionMatrix();
 
-        double playerX = player.getX();
-        double playerY = player.getY();
-        double playerZ = player.getZ();
+        // Interpolate the centre between ticks so the particle field follows the
+        // player smoothly instead of stepping once per tick.
+        Vec3d center = ClientCompat.getLerpedPos(player, context.tickDelta());
+        double playerX = center.x;
+        double playerY = center.y;
+        double playerZ = center.z;
 
-        BufferBuilder buffer = WorldRenderUtil.beginTranslucentTriangles();
-        for (AmbientParticle particle : particles) {
-            double angle = particle.orbitAngle + time * speedValue * particle.orbitSpeed;
-            double orbitRadius = radiusValue * particle.radiusFactor;
-            double driftX = Math.sin(time * speedValue * 0.45 + particle.phase) * 0.4;
-            double driftZ = Math.cos(time * speedValue * 0.40 + particle.phase * 1.7) * 0.4;
-            double x = playerX + Math.cos(angle) * orbitRadius + driftX;
-            double z = playerZ + Math.sin(angle) * orbitRadius + driftZ;
+        MatrixStack matrices = context.matrixStack();
+        WorldRenderUtil.pushPose(matrices);
+        BufferBuilder buffer = null;
+        try {
+            Matrix4f matrix = matrices.peek().getPositionMatrix();
+            buffer = WorldRenderUtil.beginTranslucentTriangles();
+            for (AmbientParticle particle : particles) {
+                double angle = particle.orbitAngle + time * speedValue * particle.orbitSpeed;
+                double orbitRadius = radiusValue * (0.15 + 0.85 * particle.radiusFactor);
+                double driftX = Math.sin(time * speedValue * 0.45 + particle.phase) * 0.4;
+                double driftZ = Math.cos(time * speedValue * 0.40 + particle.phase * 1.7) * 0.4;
+                double x = playerX + Math.cos(angle) * orbitRadius + driftX;
+                double z = playerZ + Math.sin(angle) * orbitRadius + driftZ;
 
-            double y;
-            float alpha;
-            if (snowflakes) {
-                double fall = (time * speedValue * 0.09 * (0.5 + particle.orbitSpeed) + particle.fallPhase);
-                fall = fall - Math.floor(fall);
-                y = playerY + 0.15 + (1.0 - fall) * (2.3 + particle.yBase * 1.2);
-                alpha = 0.35f + 0.65f * (float) Math.sin(Math.PI * fall);
-            } else {
-                y = playerY + 0.55 + particle.yBase + Math.sin(time * speedValue * particle.bobSpeed + particle.phase) * 0.32;
-                float twinkle = 0.55f + 0.45f * (float) Math.sin(time * speedValue * particle.bobSpeed * 1.6 + particle.twinklePhase);
-                alpha = Math.max(0.12f, twinkle);
+                double y;
+                float alpha;
+                float drawSize = baseSize * particle.sizeFactor;
+
+                if (falling) {
+                    float modeSpeed = sakura ? 0.30f : 0.95f;
+                    double fall = time * fallValue * modeSpeed * (0.35 + particle.orbitSpeed * 1.6) + particle.fallPhase;
+                    fall = fall - Math.floor(fall);
+                    double columnHeight = sakura ? 5.5 : 5.0;
+                    y = playerY + 0.1 + (1.0 - fall) * columnHeight;
+                    float fade = (float) Math.sin(Math.PI * fall);
+                    alpha = sakura ? Math.max(0.10f, fade * 0.95f) : 0.30f + 0.70f * fade;
+                    if (sakura) {
+                        // Petals sway noticeably more than snow while falling.
+                        x += Math.sin(time * speedValue * 1.9 + particle.phase + fall * TAU) * 0.55;
+                        z += Math.cos(time * speedValue * 1.6 + particle.phase * 1.3 + fall * TAU) * 0.55;
+                        drawSize *= 1.9f;
+                    }
+                } else if (fireflies) {
+                    y = playerY + 0.5 + particle.yBase * 1.6 + Math.sin(time * speedValue * particle.bobSpeed + particle.phase) * 0.32;
+                    float twinkle = 0.55f + 0.45f * (float) Math.sin(time * speedValue * particle.bobSpeed * 1.9 + particle.twinklePhase);
+                    alpha = Math.max(0.12f, twinkle);
+                } else {
+                    // Stars sparkle high above the player.
+                    y = playerY + 2.2 + particle.yBase * 1.8 + Math.sin(time * speedValue * particle.bobSpeed * 0.5 + particle.phase) * 0.12;
+                    float twinkle = 0.50f + 0.50f * (float) Math.sin(time * speedValue * particle.bobSpeed * 1.7 + particle.twinklePhase);
+                    alpha = Math.max(0.10f, twinkle);
+                }
+
+                float cx = (float) (x - cameraPos.x);
+                float cy = (float) (y - cameraPos.y);
+                float cz = (float) (z - cameraPos.z);
+
+                if (snowflakes) {
+                    float spin = particle.spinSeed + (float) time * speedValue * particle.orbitSpeed * 1.4f;
+                    ParticleRenderUtil.drawSnowflake(buffer, matrix, cx, cy, cz, right, up,
+                            drawSize, spin, rgb, alpha * 0.9f);
+                } else if (sakura) {
+                    float spin = particle.spinSeed + (float) time * speedValue * (0.8f + particle.orbitSpeed * 2.0f);
+                    int petalRgb = ColorUtil.lerpRgb(rgb, 0xFF9EC4, 0.35f);
+                    ParticleRenderUtil.drawPetal(buffer, matrix, cx, cy, cz, right, up,
+                            drawSize, spin, petalRgb, alpha);
+                } else if (fireflies) {
+                    float pulse = 0.85f + 0.25f * (float) Math.sin(time * speedValue * particle.bobSpeed * 2.1 + particle.twinklePhase);
+                    ParticleRenderUtil.drawGlow(buffer, matrix, cx, cy, cz, right, up,
+                            drawSize * pulse, rgb, alpha);
+                } else {
+                    float spin = particle.spinSeed + (float) time * speedValue * particle.orbitSpeed * 0.9f;
+                    ParticleRenderUtil.drawStar(buffer, matrix, cx, cy, cz, right, up,
+                            drawSize, spin, rgb, alpha);
+                }
             }
-
-            float cx = (float) (x - cameraPos.x);
-            float cy = (float) (y - cameraPos.y);
-            float cz = (float) (z - cameraPos.z);
-            float drawSize = baseSize * particle.sizeFactor;
-
-            if (snowflakes) {
-                float spin = particle.spinSeed + (float) time * speedValue * particle.orbitSpeed * 1.4f;
-                ParticleRenderUtil.drawSnowflake(buffer, matrix, cx, cy, cz, right, up,
-                        drawSize, spin, rgb, alpha * 0.9f);
-            } else if (fireflies) {
-                float pulse = 0.85f + 0.25f * (float) Math.sin(time * speedValue * particle.bobSpeed * 2.1 + particle.twinklePhase);
-                ParticleRenderUtil.drawGlow(buffer, matrix, cx, cy, cz, right, up,
-                        drawSize * pulse, rgb, alpha);
-            } else {
-                float spin = particle.spinSeed + (float) time * speedValue * particle.orbitSpeed * 0.9f;
-                ParticleRenderUtil.drawStar(buffer, matrix, cx, cy, cz, right, up,
-                        drawSize, spin, rgb, alpha);
+        } finally {
+            try {
+                WorldRenderUtil.endTranslucentTriangles(buffer);
+            } finally {
+                WorldRenderUtil.popPose(matrices);
             }
         }
-        WorldRenderUtil.endTranslucentTriangles(buffer);
     }
 
     private void rebuild(int desiredCount) {
@@ -133,8 +174,11 @@ public final class WorldParticles extends Module {
         Random random = new Random(0x51A7E5L);
         for (int i = 0; i < desiredCount; i++) {
             float orbitAngle = random.nextFloat() * TAU;
-            float orbitSpeed = (0.07f + random.nextFloat() * 0.22f) * (random.nextBoolean() ? 1f : -1f);
-            float radiusFactor = 0.30f + random.nextFloat() * 0.70f;
+            float orbitSpeed = 0.07f + random.nextFloat() * 0.22f;
+            if (random.nextBoolean()) {
+                orbitSpeed = -orbitSpeed;
+            }
+            float radiusFactor = random.nextFloat();
             float yBase = random.nextFloat() * 2.1f;
             float phase = random.nextFloat() * TAU;
             float bobSpeed = 0.45f + random.nextFloat() * 0.9f;

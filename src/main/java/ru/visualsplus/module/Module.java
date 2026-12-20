@@ -20,6 +20,7 @@ public abstract class Module {
     private final int accentRgb;
     private final List<Setting<?>> settings = new ArrayList<>();
     private boolean enabled;
+    private int bindKey = -1;
 
     protected Module(String name, String description, Category category, int accentRgb, boolean enabledByDefault) {
         this.name = name;
@@ -68,6 +69,31 @@ public abstract class Module {
             onDisable();
         }
         ModuleManager.onModuleStateChanged();
+    }
+
+    /**
+     * Optional GLFW key code bound to this module, or {@code -1} when unbound.
+     * Persisted by the config system.
+     */
+    public int getBindKey() {
+        return bindKey;
+    }
+
+    public void setBindKey(int key) {
+        int sanitized = key < 0 ? -1 : key;
+        if (this.bindKey == sanitized) {
+            return;
+        }
+        this.bindKey = sanitized;
+        onSettingChanged();
+    }
+
+    /**
+     * Identifier under which this module's HUD position/scale are stored, or
+     * {@code null} when the module is not a movable HUD element.
+     */
+    public String getHudId() {
+        return null;
     }
 
     public List<Setting<?>> getSettings() {

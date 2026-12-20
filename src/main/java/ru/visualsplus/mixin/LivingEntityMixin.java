@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import ru.visualsplus.module.ModuleManager;
 import ru.visualsplus.module.impl.NoRender;
+import ru.visualsplus.module.impl.RenderTweaks;
 
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
@@ -37,7 +38,10 @@ public abstract class LivingEntityMixin {
             return false;
         }
         NoRender noRender = ModuleManager.get(NoRender.class);
-        if (noRender == null || !noRender.hideNauseaBlindness()) {
+        RenderTweaks tweaks = RenderTweaks.active();
+        boolean hide = (noRender != null && noRender.hideNauseaBlindness())
+                || (tweaks != null && tweaks.hideNauseaBlindness());
+        if (!hide) {
             return false;
         }
         StatusEffect value = effect.value();

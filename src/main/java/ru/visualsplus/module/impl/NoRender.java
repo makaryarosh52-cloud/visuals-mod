@@ -2,7 +2,7 @@ package ru.visualsplus.module.impl;
 
 import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
-import ru.visualsplus.module.setting.BooleanSetting;
+import ru.visualsplus.module.setting.ToggleSetting;
 
 /**
  * Removes distracting visual effects: hurt camera tilt, fire overlay, nausea
@@ -10,13 +10,13 @@ import ru.visualsplus.module.setting.BooleanSetting;
  * performed by mixins that query the helper methods below.
  */
 public final class NoRender extends Module {
-    private final BooleanSetting hurtCam = addSetting(new BooleanSetting("HurtCam", true));
-    private final BooleanSetting fireOverlay = addSetting(new BooleanSetting("Fire Overlay", true));
-    private final BooleanSetting nauseaBlindness = addSetting(new BooleanSetting("Nausea & Blindness", true));
-    private final BooleanSetting explosionParticles = addSetting(new BooleanSetting("Explosion Particles", true));
+    private final ToggleSetting hurtCam = addSetting(new ToggleSetting("HurtCam", true));
+    private final ToggleSetting fireOverlay = addSetting(new ToggleSetting("Fire Overlay", true));
+    private final ToggleSetting nauseaBlindness = addSetting(new ToggleSetting("Nausea & Blindness", true));
+    private final ToggleSetting explosionParticles = addSetting(new ToggleSetting("Explosion Particles", true));
 
     public NoRender() {
-        super("NoRender", "Removes annoying screen effects", Category.VISUALS, 0xFF7A5C, true);
+        super("NoRender", "Removes annoying screen effects", Category.UTILITIES, 0xFF7A5C, true);
     }
 
     public boolean hideHurtCam() {

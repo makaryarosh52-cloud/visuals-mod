@@ -4,37 +4,46 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.RenderTickCounter;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.EntityHitResult;
 import ru.visualsplus.config.ConfigSystem;
 import ru.visualsplus.gui.ClickGuiScreen;
+import ru.visualsplus.gui.HudElement;
 import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
-import ru.visualsplus.module.setting.BooleanSetting;
 import ru.visualsplus.module.setting.ColorSetting;
+import ru.visualsplus.module.setting.SliderSetting;
+import ru.visualsplus.module.setting.ToggleSetting;
+import ru.visualsplus.util.ClientCompat;
 import ru.visualsplus.util.ColorUtil;
 import ru.visualsplus.util.Render2DUtil;
 
 import java.util.Locale;
 
 /**
- * Compact target card for the player under the crosshair or recently hit.
+ * Compact dark target card for the player under the crosshair or recently hit.
+ * Shows the player skin head (with an optional Santa hat during NewYearTheme),
+ * name, smooth gradient health bar with HP value, armour and distance.
  * The card can be dragged anywhere while the ClickGUI is open.
  */
-public final class TargetHUD extends Module {
+public final class TargetHUD extends Module implements HudElement {
     public static final String HUD_ID = "TargetHUD";
-    public static final float CARD_WIDTH = 156f;
+    public static final float CARD_WIDTH = 172f;
     public static final float CARD_HEIGHT = 46f;
     public static final float DEFAULT_X = 14f;
-    public static final float DEFAULT_Y = 14f;
+    public static final float DEFAULT_Y = 68f;
 
     private static final long ATTACK_LOCK_NANOS = 2_500_000_000L;
     private static final double MAX_TARGET_DISTANCE_SQ = 48.0 * 48.0;
 
     private final ColorSetting accentSetting = addSetting(new ColorSetting("Accent", ColorUtil.PINK));
-    private final BooleanSetting showHeadSetting = addSetting(new BooleanSetting("Show Head", true));
-    private final BooleanSetting showDistanceSetting = addSetting(new BooleanSetting("Show Distance", true));
+    private final SliderSetting scaleSetting = addSetting(new SliderSetting("Scale", 1.0f, 0.5f, 2.5f, 0.05f));
+    private final ToggleSetting showHeadSetting = addSetting(new ToggleSetting("Show Head", true));
+    private final ToggleSetting showArmorSetting = addSetting(new ToggleSetting("Show Armor", true));
+    private final ToggleSetting showDistanceSetting = addSetting(new ToggleSetting("Show Distance", true));
 
     private PlayerEntity target;
     private PlayerEntity fadingTarget;
@@ -46,7 +55,7 @@ public final class TargetHUD extends Module {
     private long lastFrameNanos;
 
     public TargetHUD() {
-        super("TargetHUD", "Compact player target card with health bar", Category.HUD, ColorUtil.PINK, true);
+        super("TargetHUD", "Dark target card with skin head, HP bar, armour and distance", Category.HUD, ColorUtil.PINK, true);
     }
 
     @Override
@@ -145,84 +154,147 @@ public final class TargetHUD extends Module {
         }
 
         float distance = (float) Math.sqrt(client.player.squaredDistanceTo(drawTarget));
-        float[] position = resolvePosition(context.getScaledWindowWidth(), context.getScaledWindowHeight());
-        renderCard(context, client, position[0], position[1], displayedName,
-                displayedHealth, displayedMaxHealth, distance, presence,
-                showHeadSetting.get(), showDistanceSetting.get());
+        float[] position = resolveHudPosition(context.getScaledWindowWidth(), context.getScaledWindowHeight());
+        renderCard(context, client, position[0], position[1], drawTarget, displayedName,
+                displayedHealth, displayedMaxHealth, drawTarget.getArmor(), distance, presence,
+                showHeadSetting.get(), showArmorSetting.get(), showDistanceSetting.get());
+    }
+
+    @Override
+    public String getHudId() {
+        return HUD_ID;
+    }
+
+    @Override
+    public float getHudScale() {
+        return scaleSetting.getFloat();
+    }
+
+    @Override
+    public void setHudScale(float scale) {
+        scaleSetting.setFloat(scale);
+    }
+
+    @Override
+    public int[] getHudBounds(int screenWidth, int screenHeight) {
+        float[] position = resolveHudPosition(screenWidth, screenHeight);
+        return new int[]{
+                Math.round(position[0]),
+                Math.round(position[1]),
+                Math.max(1, Math.round(getScaledWidth())),
+                Math.max(1, Math.round(getScaledHeight()))
+        };
+    }
+
+    @Override
+    public void setHudTopLeft(int left, int top, int screenWidth, int screenHeight) {
+        float maxX = Math.max(2f, screenWidth - getScaledWidth() - 2f);
+        float maxY = Math.max(2f, screenHeight - getScaledHeight() - 2f);
+        float x = Math.max(2f, Math.min(maxX, left));
+        float y = Math.max(2f, Math.min(maxY, top));
+        ConfigSystem.setHudPosition(HUD_ID, x, y);
+        onSettingChanged();
     }
 
     /**
      * Draws the drag preview shown inside the ClickGUI.
      */
-    public void renderClickGuiPreview(DrawContext context, MinecraftClient client) {
-        float[] position = resolvePosition(context.getScaledWindowWidth(), context.getScaledWindowHeight());
-        renderCard(context, client, position[0], position[1], "Player",
-                16f, 20f, 3.2f, 1f, showHeadSetting.get(), showDistanceSetting.get());
+    @Override
+    public void renderHudPreview(DrawContext context, MinecraftClient client) {
+        if (client == null || client.player == null) {
+            return;
+        }
+        float[] position = resolveHudPosition(context.getScaledWindowWidth(), context.getScaledWindowHeight());
+        renderCard(context, client, position[0], position[1], client.player, "Player",
+                16f, 20f, 20, 3.2f, 1f,
+                showHeadSetting.get(), showArmorSetting.get(), showDistanceSetting.get());
+    }
+
+    public float getScaledWidth() {
+        return CARD_WIDTH * scaleSetting.getFloat();
+    }
+
+    public float getScaledHeight() {
+        return CARD_HEIGHT * scaleSetting.getFloat();
     }
 
     /**
-     * Returns the configured HUD position clamped to the current screen bounds.
+     * Returns the configured HUD position clamped to the current screen bounds,
+     * taking the current Scale setting into account.
      */
-    public static float[] resolvePosition(int screenWidth, int screenHeight) {
+    public float[] resolveHudPosition(int screenWidth, int screenHeight) {
         float[] stored = ConfigSystem.getHudPosition(HUD_ID, DEFAULT_X, DEFAULT_Y);
-        float maxX = Math.max(2f, screenWidth - CARD_WIDTH - 2f);
-        float maxY = Math.max(2f, screenHeight - CARD_HEIGHT - 2f);
+        float maxX = Math.max(2f, screenWidth - getScaledWidth() - 2f);
+        float maxY = Math.max(2f, screenHeight - getScaledHeight() - 2f);
         stored[0] = Math.max(2f, Math.min(maxX, stored[0]));
         stored[1] = Math.max(2f, Math.min(maxY, stored[1]));
         return stored;
     }
 
     private void renderCard(DrawContext context, MinecraftClient client, float x, float y,
-                            String name, float health, float maxHealth, float distance, float alpha,
-                            boolean showHead, boolean showDistance) {
+                            PlayerEntity headPlayer, String name, float health, float maxHealth,
+                            int armor, float distance, float alpha,
+                            boolean showHead, boolean showArmor, boolean showDistance) {
         TextRenderer font = client.textRenderer;
         int accentRgb = accentSetting.getColor();
         float a = ColorUtil.clamp01(alpha);
+        float scale = scaleSetting.getFloat();
+
+        MatrixStack matrices = context.getMatrices();
+        matrices.push();
+        matrices.translate(x, y, 0f);
+        matrices.scale(scale, scale, 1f);
 
         // Soft shadow, one-pixel outline and dark body.
-        Render2DUtil.fillRounded(context, x + 2f, y + 3f, CARD_WIDTH, CARD_HEIGHT, 10f,
-                ColorUtil.withAlpha(0x40000000, a));
-        Render2DUtil.fillRounded(context, x - 1f, y - 1f, CARD_WIDTH + 2f, CARD_HEIGHT + 2f, 10f,
+        Render2DUtil.fillRounded(context, 2f, 3f, CARD_WIDTH, CARD_HEIGHT, 10f,
+                ColorUtil.withAlpha(0x48000000, a));
+        Render2DUtil.fillRounded(context, -1f, -1f, CARD_WIDTH + 2f, CARD_HEIGHT + 2f, 10f,
                 ColorUtil.withAlpha(0x3AFFFFFF, a));
-        Render2DUtil.fillRounded(context, x, y, CARD_WIDTH, CARD_HEIGHT, 9f,
+        Render2DUtil.fillRounded(context, 0f, 0f, CARD_WIDTH, CARD_HEIGHT, 9f,
                 ColorUtil.withAlpha(0xE80B0E19, a));
 
         // Gradient accent line along the top edge.
         int accentArgb = ColorUtil.withAlpha(ColorUtil.opaque(accentRgb), a * 0.95f);
         int accentEnd = ColorUtil.withAlpha(ColorUtil.opaque(ColorUtil.lerpRgb(accentRgb, ColorUtil.CYAN, 0.7f)), a * 0.85f);
-        Render2DUtil.fillRoundedGradient(context, x + 10f, y + 4f, CARD_WIDTH - 20f, 2f, 1f, accentArgb, accentEnd);
+        Render2DUtil.fillRoundedGradient(context, 10f, 4f, CARD_WIDTH - 20f, 2f, 1f, accentArgb, accentEnd);
 
         // Left accent stripe.
-        Render2DUtil.fillRounded(context, x + 3f, y + 13f, 2f, CARD_HEIGHT - 26f, 1f,
+        Render2DUtil.fillRounded(context, 3f, 13f, 2f, CARD_HEIGHT - 26f, 1f,
                 ColorUtil.withAlpha(ColorUtil.opaque(accentRgb), a * 0.55f));
 
-        float contentX = x + 11f;
+        float contentX = 11f;
         if (showHead) {
-            float hx = x + 10f;
-            float hy = y + 10f;
-            float hs = 26f;
-            Render2DUtil.fillRounded(context, hx - 1f, hy - 1f, hs + 2f, hs + 2f, 9f,
-                    ColorUtil.withAlpha(ColorUtil.opaque(accentRgb), a * 0.35f));
-            int headLeft = ColorUtil.withAlpha(ColorUtil.opaque(accentRgb), a);
-            int headRight = ColorUtil.withAlpha(ColorUtil.opaque(ColorUtil.palette(0.55f)), a);
-            Render2DUtil.fillRoundedGradient(context, hx, hy, hs, hs, 8f, headLeft, headRight);
-
-            // Simple white avatar silhouette.
-            int avatar = ColorUtil.withAlpha(0xF2FFFFFF, a);
-            Render2DUtil.fillRounded(context, hx + hs * 0.5f - 4.5f, hy + 4.5f, 9f, 9f, 4.5f, avatar);
-            Render2DUtil.fillRounded(context, hx + hs * 0.5f - 7f, hy + 15f, 14f, 7f, 3.5f, avatar);
-            contentX = x + 44f;
+            float hx = 10f;
+            float hy = 9f;
+            float hs = 28f;
+            Render2DUtil.fillRounded(context, hx - 1.5f, hy - 1.5f, hs + 3f, hs + 3f, 9f,
+                    ColorUtil.withAlpha(ColorUtil.opaque(accentRgb), a * 0.45f));
+            Render2DUtil.fillRounded(context, hx - 0.5f, hy - 0.5f, hs + 1f, hs + 1f, 8f,
+                    ColorUtil.withAlpha(0xFF1A2133, a));
+            if (!drawSkinHead(context, headPlayer, Math.round(hx), Math.round(hy), Math.round(hs), a)) {
+                // Fallback avatar silhouette if the skin texture is unavailable.
+                int left = ColorUtil.withAlpha(ColorUtil.opaque(accentRgb), a);
+                int right = ColorUtil.withAlpha(ColorUtil.opaque(ColorUtil.palette(0.55f)), a);
+                Render2DUtil.fillRoundedGradient(context, hx, hy, hs, hs, 7f, left, right);
+                int avatar = ColorUtil.withAlpha(0xF2FFFFFF, a);
+                Render2DUtil.fillRounded(context, hx + hs * 0.5f - 4.5f, hy + 4.5f, 9f, 9f, 4.5f, avatar);
+                Render2DUtil.fillRounded(context, hx + hs * 0.5f - 7f, hy + 15f, 14f, 7f, 3.5f, avatar);
+            }
+            if (NewYearTheme.showSantaHat()) {
+                drawSantaHat(context, hx, hy, hs, a);
+            }
+            contentX = 47f;
         }
 
-        float right = x + CARD_WIDTH - 11f;
+        float right = CARD_WIDTH - 11f;
         float nameWidth = Math.max(20f, right - contentX);
         String displayName = trimToWidth(font, name == null || name.isEmpty() ? "Player" : name, nameWidth);
-        Render2DUtil.drawText(context, font, displayName, contentX, y + 8f,
+        Render2DUtil.drawText(context, font, displayName, contentX, 8f,
                 ColorUtil.withAlpha(0xFFFFFFFF, a), true);
 
         // Smooth health bar with a horizontal gradient.
         float barX = contentX;
-        float barY = y + 23f;
+        float barY = 21f;
         float barWidth = right - contentX;
         float barHeight = 5f;
         float fraction = ColorUtil.clamp01(health / Math.max(1f, maxHealth));
@@ -238,17 +310,81 @@ public final class TargetHUD extends Module {
             Render2DUtil.fillRoundedGradient(context, barX, barY, fillWidth, barHeight, barHeight * 0.5f,
                     ColorUtil.withAlpha(ColorUtil.opaque(leftColor), a),
                     ColorUtil.withAlpha(ColorUtil.opaque(rightColor), a));
+            // Crisp highlight along the top of the fill.
+            Render2DUtil.fillRounded(context, barX + 1f, barY + 0.5f, Math.max(0f, fillWidth - 2f), 1.2f, 0.6f,
+                    ColorUtil.withAlpha(0x66FFFFFF, a));
         }
 
+        float bottomY = 32f;
         String healthText = String.format(Locale.ROOT, "%.1f HP", Math.max(0f, health));
-        Render2DUtil.drawText(context, font, healthText, contentX, y + 33f,
+        Render2DUtil.drawText(context, font, healthText, contentX, bottomY,
                 ColorUtil.withAlpha(0xFFAEB8D4, a), false);
 
+        float distanceReserved = 0f;
         if (showDistance) {
             String distanceText = String.format(Locale.ROOT, "%.1f m", distance);
-            Render2DUtil.drawText(context, font, distanceText, right - font.getWidth(distanceText), y + 33f,
+            int distWidth = font.getWidth(distanceText);
+            Render2DUtil.drawText(context, font, distanceText, right - distWidth, bottomY,
                     ColorUtil.withAlpha(0xFF8E97B5, a), false);
+            distanceReserved = distWidth + 8f;
         }
+
+        if (showArmor) {
+            String armorText = Integer.toString(Math.max(0, armor));
+            int armorWidth = font.getWidth(armorText);
+            float armorRight = right - distanceReserved;
+            float textX = armorRight - armorWidth;
+            Render2DUtil.drawText(context, font, armorText, textX, bottomY,
+                    ColorUtil.withAlpha(0xFFD7DDEE, a), false);
+            // Tiny shield glyph next to the armour value.
+            float shieldX = textX - 9f;
+            Render2DUtil.fillRounded(context, shieldX, bottomY + 0.5f, 6f, 7f, 1.8f,
+                    ColorUtil.withAlpha(ColorUtil.opaque(accentRgb), a * 0.9f));
+            Render2DUtil.fillRounded(context, shieldX + 1.5f, bottomY + 1.8f, 3f, 4f, 1.2f,
+                    ColorUtil.withAlpha(0xFF0B0E19, a * 0.65f));
+        }
+
+        matrices.pop();
+    }
+
+    private static boolean drawSkinHead(DrawContext context, PlayerEntity player, int x, int y, int size, float alpha) {
+        if (player == null || alpha < 0.15f) {
+            return false;
+        }
+        try {
+            Object textures = ClientCompat.invokeNoArgs(player, "getSkinTextures");
+            Object texture = ClientCompat.invokeNoArgs(textures, "texture");
+            if (!(texture instanceof Identifier identifier)) {
+                return false;
+            }
+            boolean drawn = ClientCompat.drawTexture(context, identifier, x, y, 8f, 8f, size, size,
+                    8, 8, 64, 64);
+            if (drawn) {
+                // Hat / second skin layer.
+                ClientCompat.drawTexture(context, identifier, x, y, 40f, 8f, size, size,
+                        8, 8, 64, 64);
+            }
+            return drawn;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void drawSantaHat(DrawContext context, float hx, float hy, float hs, float alpha) {
+        // Soft shadow under the hat.
+        Render2DUtil.fillRounded(context, hx + 3f, hy - 4f, hs - 3f, 7f, 3f,
+                ColorUtil.withAlpha(0x55000000, alpha));
+        // Red cap with a slight tilt to the right.
+        int red = ColorUtil.withAlpha(0xFFE23B48, alpha);
+        int redDark = ColorUtil.withAlpha(0xFFB51F2E, alpha);
+        Render2DUtil.fillRounded(context, hx + 4f, hy - 4.5f, hs - 6f, 7f, 3.5f, red);
+        Render2DUtil.fillRounded(context, hx + hs - 8f, hy - 6.5f, 7f, 6f, 3f, redDark);
+        // White fluffy brim.
+        Render2DUtil.fillRounded(context, hx + 1.5f, hy - 0.8f, hs - 2f, 4.2f, 2.1f,
+                ColorUtil.withAlpha(0xFFF7FAFF, alpha));
+        // White pom-pom at the tip.
+        Render2DUtil.fillRounded(context, hx + hs - 5.5f, hy - 8f, 5.5f, 5.5f, 2.75f,
+                ColorUtil.withAlpha(0xFFFFFFFF, alpha));
     }
 
     private static String trimToWidth(TextRenderer font, String text, float maxWidth) {

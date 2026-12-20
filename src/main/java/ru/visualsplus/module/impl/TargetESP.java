@@ -8,23 +8,32 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
 import ru.visualsplus.module.setting.ColorSetting;
 import ru.visualsplus.module.setting.ModeSetting;
-import ru.visualsplus.module.setting.NumberSetting;
+import ru.visualsplus.module.setting.SliderSetting;
+import ru.visualsplus.util.ClientCompat;
 import ru.visualsplus.util.ColorUtil;
+import ru.visualsplus.util.ParticleRenderUtil;
 import ru.visualsplus.util.WorldRenderUtil;
 
 /**
  * Highlights the entity the player is attacking or the living entity under the
- * crosshair. Three visual modes are available and the target position is
- * interpolated every frame, so the effect smoothly catches up with moving mobs.
+ * crosshair. Six visual modes are available: DualRings, Ghosts, Snowflakes,
+ * Marker, Box and Soul. The target position is taken from the tick-interpolated
+ * entity position (so it stays locked to the rendered hitbox at any frame rate)
+ * while the hitbox dimensions fade smoothly when the target changes.
  */
 public final class TargetESP extends Module {
-    public static final String MODE_NEON_RINGS = "Neon Rings";
-    public static final String MODE_GHOST_ORBS = "Ghost Orbs";
-    public static final String MODE_CLASSIC_MARKER = "Classic Marker";
+    public static final String MODE_DUAL_RINGS = "DualRings";
+    public static final String MODE_GHOSTS = "Ghosts";
+    public static final String MODE_SNOWFLAKES = "Snowflakes";
+    public static final String MODE_MARKER = "Marker";
+    public static final String MODE_BOX = "Box";
+    public static final String MODE_SOUL = "Soul";
 
     private static final double MAX_TARGET_DISTANCE_SQ = 14.0 * 14.0;
     private static final long ATTACK_LOCK_NANOS = 2_500_000_000L;
@@ -37,9 +46,10 @@ public final class TargetESP extends Module {
     private static final float[] DISC_WHITENESS = {0.72f, 0.5f, 0.25f, 0.08f, 0.0f};
 
     private final ModeSetting modeSetting = addSetting(new ModeSetting(
-            "Mode", MODE_NEON_RINGS, MODE_NEON_RINGS, MODE_GHOST_ORBS, MODE_CLASSIC_MARKER));
-    private final NumberSetting sizeSetting = addSetting(new NumberSetting("Size", 1f, 0.6f, 1.8f, 0.05f));
-    private final NumberSetting speedSetting = addSetting(new NumberSetting("Speed", 1f, 0.2f, 2.5f, 0.05f));
+            "Mode", MODE_DUAL_RINGS, MODE_DUAL_RINGS, MODE_GHOSTS, MODE_SNOWFLAKES,
+            MODE_MARKER, MODE_BOX, MODE_SOUL));
+    private final SliderSetting sizeSetting = addSetting(new SliderSetting("Size", 1f, 0.6f, 1.8f, 0.05f));
+    private final SliderSetting speedSetting = addSetting(new SliderSetting("Speed", 1f, 0.2f, 2.5f, 0.05f));
     private final ColorSetting colorSetting = addSetting(new ColorSetting("Color", ColorUtil.CYAN));
 
     private final long startNanos = System.nanoTime();
@@ -50,9 +60,8 @@ public final class TargetESP extends Module {
     private float pulse;
     private float presence;
 
-    private float renderX;
-    private float renderY;
-    private float renderZ;
+    // Render-space state: feet position is sampled with tickDelta every frame,
+    // dimensions are smoothed to avoid popping when switching targets.
     private float renderWidth;
     private float renderHeight;
     private boolean renderInitialized;
@@ -60,7 +69,7 @@ public final class TargetESP extends Module {
     private int currentRgb;
 
     public TargetESP() {
-        super("TargetESP", "Smooth target highlight with selectable styles", Category.VISUALS, ColorUtil.CYAN, true);
+        super("TargetESP", "Smooth target highlight with six selectable styles", Category.VISUALS, ColorUtil.CYAN, true);
         currentRgb = colorSetting.getColor();
     }
 
@@ -156,41 +165,40 @@ public final class TargetESP extends Module {
         if (!hasActiveTarget && presence < 0.01f) {
             fadingTarget = null;
             presence = 0f;
+            renderInitialized = false;
             return;
         }
         pulse = Math.max(0f, pulse - dt * 2.6f);
         currentRgb = lerpRgb(currentRgb, colorSetting.getColor(), 1f - (float) Math.exp(-dt * 8f));
 
-        if (hasActiveTarget) {
-            // Frame-rate independent smoothing of position and dimensions.
+        // Tick-interpolated feet position keeps the highlight glued to the
+        // rendered entity hitbox at any FPS.
+        float tickDelta = context.tickDelta();
+        Vec3d feet = ClientCompat.getLerpedPos(drawTarget, tickDelta);
+        float targetWidth = drawTarget.getWidth();
+        float targetHeight = drawTarget.getHeight();
+        if (!renderInitialized) {
+            renderWidth = targetWidth;
+            renderHeight = targetHeight;
+            renderInitialized = true;
+        } else {
             float follow = 1f - (float) Math.exp(-dt * 14f);
-            float targetX = (float) activeTarget.getX();
-            float targetY = (float) (activeTarget.getY() + activeTarget.getHeight() * 0.55);
-            float targetZ = (float) activeTarget.getZ();
-            float targetWidth = activeTarget.getWidth();
-            float targetHeight = activeTarget.getHeight();
-            if (!renderInitialized) {
-                renderX = targetX;
-                renderY = targetY;
-                renderZ = targetZ;
-                renderWidth = targetWidth;
-                renderHeight = targetHeight;
-                renderInitialized = true;
-            } else {
-                renderX += (targetX - renderX) * follow;
-                renderY += (targetY - renderY) * follow;
-                renderZ += (targetZ - renderZ) * follow;
-                renderWidth += (targetWidth - renderWidth) * follow;
-                renderHeight += (targetHeight - renderHeight) * follow;
-            }
+            renderWidth += (targetWidth - renderWidth) * follow;
+            renderHeight += (targetHeight - renderHeight) * follow;
         }
+        float feetX = (float) feet.x;
+        float feetY = (float) feet.y;
+        float feetZ = (float) feet.z;
 
         Vec3d camera = context.camera().getPos();
         double time = (now - startNanos) / 1_000_000_000.0;
         double animTime = time * speedSetting.getFloat();
-        float centerX = renderX - (float) camera.x;
-        float centerY = renderY - (float) camera.y;
-        float centerZ = renderZ - (float) camera.z;
+        float relX = feetX - (float) camera.x;
+        float relY = feetY - (float) camera.y;
+        float relZ = feetZ - (float) camera.z;
+        float centerX = relX;
+        float centerY = feetY + renderHeight * 0.55f - (float) camera.y;
+        float centerZ = relZ;
 
         float baseRadius = Math.max(0.52f, Math.min(1.3f, 0.42f + renderWidth * 0.55f));
         baseRadius *= 0.86f + 0.14f * presence;
@@ -198,20 +206,35 @@ public final class TargetESP extends Module {
         baseRadius *= sizeSetting.getFloat();
         float fade = presence * (0.88f + 0.22f * pulse);
 
+        Quaternionf rotation = context.camera().getRotation();
+        Vector3f right = new Vector3f(1f, 0f, 0f).rotate(rotation);
+        Vector3f up = new Vector3f(0f, 1f, 0f).rotate(rotation);
+
         MatrixStack matrices = context.matrixStack();
-        Matrix4f matrix = matrices.peek().getPositionMatrix();
-        BufferBuilder buffer = WorldRenderUtil.beginTranslucentTriangles();
+        WorldRenderUtil.pushPose(matrices);
+        BufferBuilder buffer = null;
+        try {
+            Matrix4f matrix = matrices.peek().getPositionMatrix();
+            buffer = WorldRenderUtil.beginTranslucentTriangles();
 
-        String mode = modeSetting.getMode();
-        if (MODE_GHOST_ORBS.equals(mode)) {
-            renderGhostOrbs(buffer, matrix, centerX, centerY, centerZ, baseRadius, animTime, fade);
-        } else if (MODE_CLASSIC_MARKER.equals(mode)) {
-            renderClassicMarker(buffer, matrix, centerX, centerY, centerZ, animTime, fade);
-        } else {
-            renderNeonRings(buffer, matrix, centerX, centerY, centerZ, baseRadius, animTime, fade);
+            String mode = modeSetting.getMode();
+            if (MODE_GHOSTS.equals(mode)) {
+                renderGhostOrbs(buffer, matrix, centerX, centerY, centerZ, baseRadius, animTime, fade);
+            } else if (MODE_SNOWFLAKES.equals(mode)) {
+                renderSnowflakes(buffer, matrix, centerX, centerY, centerZ, baseRadius, animTime, fade, right, up);
+            } else if (MODE_MARKER.equals(mode)) {
+                renderClassicMarker(buffer, matrix, relX, relY, relZ, animTime, fade);
+            } else if (MODE_BOX.equals(mode)) {
+                renderBox(buffer, matrix, relX, relY, relZ, animTime, fade);
+            } else if (MODE_SOUL.equals(mode)) {
+                renderSoul(buffer, matrix, centerX, centerY, centerZ, baseRadius, animTime, fade);
+            } else {
+                renderNeonRings(buffer, matrix, centerX, centerY, centerZ, baseRadius, animTime, fade);
+            }
+        } finally {
+            WorldRenderUtil.endTranslucentTriangles(buffer);
+            WorldRenderUtil.popPose(matrices);
         }
-
-        WorldRenderUtil.endTranslucentTriangles(buffer);
     }
 
     // ------------------------------------------------------------------
@@ -370,6 +393,186 @@ public final class TargetESP extends Module {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Mode 3: orbiting six-armed snowflakes.
+    // ------------------------------------------------------------------
+    private void renderSnowflakes(BufferBuilder buffer, Matrix4f matrix,
+                                  float cx, float cy, float cz, float radius,
+                                  double time, float fade, Vector3f right, Vector3f up) {
+        int rgb = currentRgb;
+        int bright = ColorUtil.lerpRgb(rgb, 0xFFFFFF, 0.55f);
+        int count = 7;
+        float size = sizeSetting.getFloat();
+        float orbit = Math.max(0.45f, radius * 0.92f);
+
+        // Faint central mist so the snowflakes feel connected to the target.
+        drawGlowDisc(buffer, matrix, cx, cy, cz, radius * 0.72f, rgb, bright, 0.09f * fade, 18);
+
+        for (int i = 0; i < count; i++) {
+            float ringTier = (i % 3) - 1f;
+            float orbitRadius = orbit * (0.72f + 0.20f * (i % 3));
+            float phase = (float) time * (0.62f + 0.10f * (i % 2)) + i * (TAU / count);
+            float px = cx + (float) Math.cos(phase) * orbitRadius;
+            float pz = cz + (float) Math.sin(phase) * orbitRadius;
+
+            float baseY = cy + renderHeight * 0.46f;
+            float bob = (float) Math.sin(time * 1.35 + i * 1.9) * 0.22f;
+            float py = baseY + bob + ringTier * renderHeight * 0.26f
+                    + (float) Math.sin(time * 0.9 + phase) * 0.06f;
+
+            float snowSize = (0.15f + 0.04f * (i % 3)) * size;
+            float spin = (float) time * (0.85f + 0.12f * i) * ((i & 1) == 0 ? 1f : -1f);
+            float twinkle = 0.62f + 0.34f * (0.5f + 0.5f * (float) Math.sin(time * 2.4 + i * 1.7));
+            float alpha = twinkle * fade;
+            int flakeColor = (i % 3 == 0) ? bright : rgb;
+            ParticleRenderUtil.drawSnowflake(buffer, matrix, px, py, pz, right, up,
+                    snowSize, spin, flakeColor, alpha);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Mode 4: classic corner-bracket marker wrapped around the hitbox.
+    // ------------------------------------------------------------------
+    private void renderClassicMarker(BufferBuilder buffer, Matrix4f matrix,
+                                     float fx, float fy, float fz, double time, float fade) {
+        int rgb = currentRgb;
+        int bright = ColorUtil.lerpRgb(rgb, 0xFFFFFF, 0.55f);
+
+        float size = sizeSetting.getFloat();
+        float halfWidth = Math.max(0.22f, renderWidth * 0.5f + 0.08f) * size;
+        float yBottom = fy - 0.06f;
+        float yTop = fy + renderHeight + 0.06f;
+        float height = yTop - yBottom;
+
+        float cornerX = halfWidth;
+        float cornerZ = halfWidth;
+        float bracketY = Math.min(0.32f, height * 0.26f);
+        float bracketXZ = Math.min(0.24f, halfWidth * 0.65f);
+        float lineWidth = 0.02f + 0.006f * pulse;
+
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                float x = fx + sx * cornerX;
+                float z = fz + sz * cornerZ;
+                for (int sy = -1; sy <= 1; sy += 2) {
+                    float y = sy > 0 ? yTop : yBottom;
+                    float verticalDir = sy > 0 ? -1f : 1f;
+                    // Vertical bracket edge.
+                    drawGlowSegment(buffer, matrix, x, y, z,
+                            x, y + verticalDir * bracketY, z, lineWidth, rgb, 0.92f * fade);
+                    // Horizontal bracket edges along X and Z.
+                    drawGlowSegment(buffer, matrix, x, y, z,
+                            x - sx * bracketXZ, y, z, lineWidth, rgb, 0.88f * fade);
+                    drawGlowSegment(buffer, matrix, x, y, z,
+                            x, y, z - sz * bracketXZ, lineWidth, rgb, 0.88f * fade);
+                }
+            }
+        }
+
+        // Floating diamond marker above the head.
+        float bob = (float) Math.sin(time * 2.3) * 0.055f;
+        float diamondY = yTop + 0.30f + bob;
+        float diamondSize = (0.1f + 0.02f * pulse) * size;
+        float spin = (float) time * 1.4f;
+        float cos = (float) Math.cos(spin);
+        float sin = (float) Math.sin(spin);
+        float ax = fx + diamondSize * cos;
+        float az = fz + diamondSize * sin;
+        float bx = fx - diamondSize * cos;
+        float bz = fz - diamondSize * sin;
+        drawGlowSegment(buffer, matrix, ax, diamondY, az, fx, diamondY + diamondSize * 1.25f, fz, lineWidth, bright, 0.9f * fade);
+        drawGlowSegment(buffer, matrix, fx, diamondY + diamondSize * 1.25f, fz, bx, diamondY, bz, lineWidth, bright, 0.9f * fade);
+        drawGlowSegment(buffer, matrix, bx, diamondY, bz, fx, diamondY - diamondSize * 0.9f, fz, lineWidth, bright, 0.9f * fade);
+        drawGlowSegment(buffer, matrix, fx, diamondY - diamondSize * 0.9f, fz, ax, diamondY, az, lineWidth, bright, 0.9f * fade);
+    }
+
+    // ------------------------------------------------------------------
+    // Mode 5: glowing 3D box with translucent fill around the hitbox.
+    // ------------------------------------------------------------------
+    private void renderBox(BufferBuilder buffer, Matrix4f matrix,
+                           float fx, float fy, float fz, double time, float fade) {
+        float size = sizeSetting.getFloat();
+        float halfWidth = Math.max(0.22f, renderWidth * 0.5f + 0.05f) * size;
+        float pad = 0.035f * size;
+        float minX = fx - halfWidth - pad;
+        float maxX = fx + halfWidth + pad;
+        float minY = fy - pad;
+        float maxY = fy + renderHeight * (0.94f + 0.06f * size) + pad;
+        float minZ = fz - halfWidth - pad;
+        float maxZ = fz + halfWidth + pad;
+
+        int rgb = currentRgb;
+        int bright = ColorUtil.lerpRgb(rgb, 0xFFFFFF, 0.42f);
+        float breathe = 0.5f + 0.5f * (float) Math.sin(time * 2.2);
+        float lineWidth = (0.018f + 0.008f * breathe) * (0.85f + 0.15f * size);
+
+        WorldRenderUtil.boxFill(buffer, matrix, minX, minY, minZ, maxX, maxY, maxZ,
+                rgb, (0.07f + 0.04f * breathe) * fade);
+        WorldRenderUtil.boxEdges(buffer, matrix, minX, minY, minZ, maxX, maxY, maxZ,
+                rgb, (0.82f + 0.14f * breathe) * fade, lineWidth);
+
+        // Subtle inner bright frame that pulses opposite to the fill.
+        float inset = 0.06f * size + 0.015f * (float) Math.sin(time * 2.2);
+        WorldRenderUtil.boxEdges(buffer, matrix,
+                minX + inset, minY + inset, minZ + inset,
+                maxX - inset, maxY - inset, maxZ - inset,
+                bright, 0.28f * fade, lineWidth * 0.55f);
+    }
+
+    // ------------------------------------------------------------------
+    // Mode 6: ascending soul wisps spiralling around the target.
+    // ------------------------------------------------------------------
+    private void renderSoul(BufferBuilder buffer, Matrix4f matrix,
+                            float cx, float cy, float cz, float radius,
+                            double time, float fade) {
+        int rgb = currentRgb;
+        int bright = ColorUtil.lerpRgb(rgb, 0xFFFFFF, 0.72f);
+        int ghost = ColorUtil.lerpRgb(rgb, 0x9FE8FF, 0.28f);
+        int wisps = 7;
+        float size = sizeSetting.getFloat();
+        float bottom = cy - renderHeight * 0.45f;
+        float span = renderHeight + 0.85f;
+
+        // Soft soul aura around the body.
+        drawGlowDisc(buffer, matrix, cx, cy, cz, radius * 0.9f, rgb, ghost, 0.10f * fade, 18);
+
+        for (int i = 0; i < wisps; i++) {
+            float offset = i / (float) wisps;
+            float life = (float) ((time * 0.34 + offset) % 1.0);
+            float sway = (float) Math.sin(life * Math.PI * 3.0 + i * 1.7) * 0.07f;
+            float sizeEnvelope = (float) Math.sin(life * Math.PI);
+            float wispSize = (0.07f + 0.13f * sizeEnvelope) * size;
+
+            // Trail behind the wisp (older life positions).
+            for (int trail = 3; trail >= 0; trail--) {
+                float tailLife = life - trail * 0.048f;
+                if (tailLife < 0f) {
+                    continue;
+                }
+                float tailAngle = (float) time * 0.95f + i * (TAU / wisps) + tailLife * 2.6f + sway;
+                float tailOrbit = radius * (0.76f - 0.42f * tailLife);
+                float tx = cx + (float) Math.cos(tailAngle) * tailOrbit;
+                float tz = cz + (float) Math.sin(tailAngle) * tailOrbit;
+                float ty = bottom + tailLife * span
+                        + (float) Math.sin(tailLife * Math.PI * 2.0 + i) * 0.06f;
+                float tailEnvelope = (float) Math.sin(tailLife * Math.PI);
+                float tailSize = wispSize * (trail == 0 ? 1f : 1f - trail * 0.17f);
+                float tailAlpha = tailEnvelope * fade * (trail == 0 ? 0.86f : 0.32f / trail);
+                int tailColor = trail == 0 ? rgb : ghost;
+                drawGlowDisc(buffer, matrix, tx, ty, tz, tailSize, tailColor, bright, tailAlpha, 12);
+            }
+
+            // Bright eye at the head of the wisp.
+            float headAngle = (float) time * 0.95f + i * (TAU / wisps) + life * 2.6f + sway;
+            float headOrbit = radius * (0.76f - 0.42f * life);
+            float hx = cx + (float) Math.cos(headAngle) * headOrbit;
+            float hz = cz + (float) Math.sin(headAngle) * headOrbit;
+            float hy = bottom + life * span + (float) Math.sin(life * Math.PI * 2.0 + i) * 0.06f;
+            drawGlowDisc(buffer, matrix, hx, hy, hz, wispSize * 0.42f, bright, 0xFFFFFF,
+                    sizeEnvelope * fade * 0.92f, 10);
+        }
+    }
+
     /**
      * Draws a camera-facing soft disc with radial alpha falloff, forming a
      * glowing sphere-like orb. All coordinates are camera-relative.
@@ -452,117 +655,11 @@ public final class TargetESP extends Module {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Mode 3: classic corner-bracket marker around the hitbox.
-    // ------------------------------------------------------------------
-    private void renderClassicMarker(BufferBuilder buffer, Matrix4f matrix,
-                                     float cx, float cy, float cz, double time, float fade) {
-        int rgb = currentRgb;
-        int bright = ColorUtil.lerpRgb(rgb, 0xFFFFFF, 0.55f);
-
-        float size = sizeSetting.getFloat();
-        float halfWidth = Math.max(0.22f, renderWidth * 0.5f + 0.08f) * size;
-        float height = Math.max(0.9f, renderHeight + 0.12f);
-        // Hitbox centre is tracked at 55% of the entity height, so the box
-        // extends a little further down than up from (cx, cy, cz).
-        float yBottom = cy - renderHeight * 0.55f - 0.06f;
-        float yTop = yBottom + height;
-        float topOffset = yTop - cy;
-        float bottomOffset = yBottom - cy;
-
-        float cornerX = halfWidth;
-        float cornerZ = halfWidth;
-        float bracketY = Math.min(0.32f, height * 0.26f);
-        float bracketXZ = Math.min(0.24f, halfWidth * 0.65f);
-        float lineWidth = 0.02f + 0.006f * pulse;
-
-        for (int sx = -1; sx <= 1; sx += 2) {
-            for (int sz = -1; sz <= 1; sz += 2) {
-                float x = cx + sx * cornerX;
-                float z = cz + sz * cornerZ;
-                for (int sy = -1; sy <= 1; sy += 2) {
-                    float y = cy + (sy > 0 ? topOffset : bottomOffset);
-                    float verticalDir = sy > 0 ? -1f : 1f;
-                    // Vertical bracket edge.
-                    drawGlowSegment(buffer, matrix, x, y, z,
-                            x, y + verticalDir * bracketY, z, lineWidth, rgb, 0.92f * fade);
-                    // Horizontal bracket edges along X and Z.
-                    drawGlowSegment(buffer, matrix, x, y, z,
-                            x - sx * bracketXZ, y, z, lineWidth, rgb, 0.88f * fade);
-                    drawGlowSegment(buffer, matrix, x, y, z,
-                            x, y, z - sz * bracketXZ, lineWidth, rgb, 0.88f * fade);
-                }
-            }
-        }
-
-        // Floating diamond marker above the head.
-        float bob = (float) Math.sin(time * 2.3) * 0.055f;
-        float diamondY = cy + topOffset + 0.34f + bob;
-        float diamondSize = (0.1f + 0.02f * pulse) * size;
-        float spin = (float) time * 1.4f;
-        float cos = (float) Math.cos(spin);
-        float sin = (float) Math.sin(spin);
-        float ax = cx + diamondSize * cos;
-        float az = cz + diamondSize * sin;
-        float bx = cx - diamondSize * cos;
-        float bz = cz - diamondSize * sin;
-        drawGlowSegment(buffer, matrix, ax, diamondY, az, cx, diamondY + diamondSize * 1.25f, cz, lineWidth, bright, 0.9f * fade);
-        drawGlowSegment(buffer, matrix, cx, diamondY + diamondSize * 1.25f, cz, bx, diamondY, bz, lineWidth, bright, 0.9f * fade);
-        drawGlowSegment(buffer, matrix, bx, diamondY, bz, cx, diamondY - diamondSize * 0.9f, cz, lineWidth, bright, 0.9f * fade);
-        drawGlowSegment(buffer, matrix, cx, diamondY - diamondSize * 0.9f, cz, ax, diamondY, az, lineWidth, bright, 0.9f * fade);
-    }
-
-    /**
-     * Draws a camera-facing ribbon between two camera-relative points.
-     */
     private static void drawGlowSegment(BufferBuilder buffer, Matrix4f matrix,
                                         float ax, float ay, float az,
                                         float bx, float by, float bz,
                                         float width, int rgb, float alpha) {
-        float dx = bx - ax;
-        float dy = by - ay;
-        float dz = bz - az;
-        float mx = (ax + bx) * 0.5f;
-        float my = (ay + by) * 0.5f;
-        float mz = (az + bz) * 0.5f;
-
-        // side = normalize(cross(dir, midpoint))
-        float sx = dy * mz - dz * my;
-        float sy = dz * mx - dx * mz;
-        float sz = dx * my - dy * mx;
-        float len = (float) Math.sqrt(sx * sx + sy * sy + sz * sz);
-        if (len < 1.0e-5f) {
-            sx = 1f;
-            sy = 0f;
-            sz = 0f;
-            len = 1f;
-        }
-        sx /= len;
-        sy /= len;
-        sz /= len;
-
-        // Soft outer glow.
-        emitSegmentQuad(buffer, matrix, ax, ay, az, bx, by, bz, sx, sy, sz, width * 3f, rgb, alpha * 0.24f);
-        // Solid inner line.
-        emitSegmentQuad(buffer, matrix, ax, ay, az, bx, by, bz, sx, sy, sz, width, rgb, alpha);
-    }
-
-    private static void emitSegmentQuad(BufferBuilder buffer, Matrix4f matrix,
-                                        float ax, float ay, float az,
-                                        float bx, float by, float bz,
-                                        float sx, float sy, float sz,
-                                        float width, int rgb, float alpha) {
-        float hx = sx * width * 0.5f;
-        float hy = sy * width * 0.5f;
-        float hz = sz * width * 0.5f;
-
-        WorldRenderUtil.vertex(buffer, matrix, ax - hx, ay - hy, az - hz, rgb, alpha);
-        WorldRenderUtil.vertex(buffer, matrix, ax + hx, ay + hy, az + hz, rgb, alpha);
-        WorldRenderUtil.vertex(buffer, matrix, bx + hx, by + hy, bz + hz, rgb, alpha);
-
-        WorldRenderUtil.vertex(buffer, matrix, ax - hx, ay - hy, az - hz, rgb, alpha);
-        WorldRenderUtil.vertex(buffer, matrix, bx + hx, by + hy, bz + hz, rgb, alpha);
-        WorldRenderUtil.vertex(buffer, matrix, bx - hx, by - hy, bz - hz, rgb, alpha);
+        WorldRenderUtil.glowSegment(buffer, matrix, ax, ay, az, bx, by, bz, width, rgb, alpha);
     }
 
     private static int lerpRgb(int from, int to, float t) {
@@ -575,14 +672,6 @@ public final class TargetESP extends Module {
         }
         activeTarget = target;
         fadingTarget = null;
-        if (!renderInitialized) {
-            renderX = (float) target.getX();
-            renderY = (float) (target.getY() + target.getHeight() * 0.55);
-            renderZ = (float) target.getZ();
-            renderWidth = target.getWidth();
-            renderHeight = target.getHeight();
-            renderInitialized = true;
-        }
     }
 
     private void loseTarget() {
@@ -599,6 +688,7 @@ public final class TargetESP extends Module {
         attackLockUntil = 0L;
         presence = 0f;
         renderInitialized = false;
+        lastFrameNanos = 0L;
     }
 
     private static boolean isValidTarget(LivingEntity target, MinecraftClient client) {

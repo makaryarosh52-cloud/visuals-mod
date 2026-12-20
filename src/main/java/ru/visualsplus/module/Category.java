@@ -2,7 +2,8 @@ package ru.visualsplus.module;
 
 public enum Category {
     VISUALS("Visuals"),
-    HUD("HUD");
+    HUD("HUD"),
+    UTILITIES("Utilities");
 
     private final String displayName;
 

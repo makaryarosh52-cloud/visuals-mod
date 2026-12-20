@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.BufferBuilder;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
@@ -11,7 +12,8 @@ import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
 import ru.visualsplus.module.setting.ColorSetting;
 import ru.visualsplus.module.setting.ModeSetting;
-import ru.visualsplus.module.setting.NumberSetting;
+import ru.visualsplus.module.setting.SliderSetting;
+import ru.visualsplus.util.ClientCompat;
 import ru.visualsplus.util.ColorUtil;
 import ru.visualsplus.util.WorldRenderUtil;
 
@@ -30,10 +32,10 @@ public final class JumpCircles extends Module {
     private static final float[] RADIAL_ALPHAS = {0.0f, 1.0f, 1.0f, 0.0f};
 
     private final ColorSetting colorSetting = addSetting(new ColorSetting("Color", ColorUtil.PINK));
-    private final NumberSetting sizeSetting = addSetting(new NumberSetting("Size", 1f, 0.5f, 2.5f, 0.05f));
+    private final SliderSetting sizeSetting = addSetting(new SliderSetting("Size", 1f, 0.5f, 2.5f, 0.05f));
     private final ModeSetting styleSetting = addSetting(new ModeSetting(
-            "Style", "Double", "Double", "Ripple", "Spiral"));
-    private final NumberSetting lifetimeSetting = addSetting(new NumberSetting("Lifetime", 1.5f, 0.6f, 2.5f, 0.1f));
+            "Style", "Ring", "Ring", "Wave", "Portal", "Snowflake"));
+    private final SliderSetting lifetimeSetting = addSetting(new SliderSetting("Lifetime", 1.5f, 0.4f, 3.0f, 0.1f));
 
     private final List<JumpCircle> circles = new ArrayList<>();
     private final long startNanos = System.nanoTime();
@@ -107,7 +109,10 @@ public final class JumpCircles extends Module {
         wasOnGround = onGround;
 
         if (jumped) {
-            circles.add(new JumpCircle(player.getX(), player.getY() + 0.04, player.getZ(), now, nextSeed()));
+            // Anchor the ring on the ground below the jump origin using the
+            // interpolated position so it lines up with the player's feet.
+            Vec3d origin = ClientCompat.getLerpedPos(player, 0f);
+            circles.add(new JumpCircle(origin.x, origin.y + 0.04, origin.z, now, nextSeed()));
             cooldown = 6;
         }
     }
@@ -137,7 +142,6 @@ public final class JumpCircles extends Module {
         }
 
         Vec3d camera = context.camera().getPos();
-        Matrix4f matrix = context.matrixStack().peek().getPositionMatrix();
         double time = (now - startNanos) / 1_000_000_000.0;
         float size = sizeSetting.getFloat();
         String style = styleSetting.getMode();
@@ -145,58 +149,83 @@ public final class JumpCircles extends Module {
         int dark = ColorUtil.lerpRgb(rgb, 0x000000, 0.45f);
         int bright = ColorUtil.lerpRgb(rgb, 0xFFFFFF, 0.62f);
 
-        BufferBuilder buffer = WorldRenderUtil.beginTranslucentTriangles();
-        for (JumpCircle circle : circles) {
-            float progress = progressOf(circle, now, lifetime);
-            if (progress >= 1f) {
-                continue;
-            }
-
-            // Quick smooth fade-in, eased expansion and a long smooth fade-out.
-            float appear = smooth(Math.min(1f, progress / 0.09f));
-            float remaining = 1f - progress;
-            float fadeOut = remaining * remaining * (3f - 2f * remaining);
-            fadeOut *= (float) Math.sqrt(remaining);
-            float envelope = appear * fadeOut;
-            float eased = 1f - (float) Math.pow(1f - progress, 3.2f);
-
-            float radius = (0.16f + eased * 1.12f) * size;
-            float thickness = 0.068f * size * (1f - 0.45f * progress);
-            float rotation = circle.seed * TAU + (float) time * 0.45f;
-
-            float cx = (float) circle.x - (float) camera.x;
-            float cy = (float) circle.y - (float) camera.y;
-            float cz = (float) circle.z - (float) camera.z;
-
-            if ("Ripple".equals(style)) {
-                drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 1.9f, rotation, 0f,
-                        rgb, dark, bright, 0.3f * envelope, 64);
-                drawCircle(buffer, matrix, cx, cy, cz, radius, thickness, rotation, 0f,
-                        rgb, dark, bright, 0.88f * envelope, 72);
-            } else if ("Spiral".equals(style)) {
-                for (int ring = 0; ring < 3; ring++) {
-                    float ringRadius = radius * (1f - ring * 0.24f);
-                    float ringThickness = thickness * (1f - ring * 0.16f);
-                    float ringRotation = ring % 2 == 0 ? rotation : -rotation;
-                    drawCircle(buffer, matrix, cx, cy, cz, ringRadius, ringThickness,
-                            ringRotation, ring * 1.7f, rgb, dark, bright,
-                            (0.7f - ring * 0.18f) * envelope, 56 - ring * 8);
+        MatrixStack matrices = context.matrixStack();
+        WorldRenderUtil.pushPose(matrices);
+        BufferBuilder buffer = null;
+        try {
+            Matrix4f matrix = matrices.peek().getPositionMatrix();
+            buffer = WorldRenderUtil.beginTranslucentTriangles();
+            for (JumpCircle circle : circles) {
+                float progress = progressOf(circle, now, lifetime);
+                if (progress >= 1f) {
+                    continue;
                 }
-            } else {
-                // Soft outer glow pass.
-                drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 1.9f, rotation, 0f,
-                        rgb, dark, bright, 0.22f * envelope, 64);
 
-                // Main gradient ring with a glowing core.
-                drawCircle(buffer, matrix, cx, cy, cz, radius, thickness, rotation, 0f,
-                        rgb, dark, bright, 0.84f * envelope, 72);
+                // Quick smooth fade-in, eased expansion and a long smooth fade-out.
+                float appear = smooth(Math.min(1f, progress / 0.09f));
+                float remaining = 1f - progress;
+                float fadeOut = remaining * remaining * (3f - 2f * remaining);
+                fadeOut *= (float) Math.sqrt(remaining);
+                float envelope = appear * fadeOut;
+                float eased = 1f - (float) Math.pow(1f - progress, 3.2f);
 
-                // A thinner inner echo adds depth to the gradient.
-                drawCircle(buffer, matrix, cx, cy, cz, radius * 0.68f, thickness * 0.5f, -rotation, 1.9f,
-                        rgb, dark, bright, 0.34f * envelope, 48);
+                float radius = (0.16f + eased * 1.12f) * size;
+                float thickness = 0.068f * size * (1f - 0.45f * progress);
+                float rotation = circle.seed * TAU + (float) time * 0.45f;
+
+                float cx = (float) circle.x - (float) camera.x;
+                float cy = (float) circle.y - (float) camera.y;
+                float cz = (float) circle.z - (float) camera.z;
+
+                if ("Wave".equals(style)) {
+                    // Three concentric ripples: a wide soft glow followed by two sharper crests.
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 2.1f, rotation, 0f,
+                            rgb, dark, bright, 0.26f * envelope, 64);
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 0.95f,
+                            -rotation, 0.6f, rgb, dark, bright, 0.82f * envelope, 72);
+                    drawCircle(buffer, matrix, cx, cy, cz, radius * (1f - 0.20f * progress), thickness * 0.55f,
+                            rotation * 1.4f, 2.1f, rgb, dark, bright, 0.48f * envelope, 56);
+                    drawCircle(buffer, matrix, cx, cy, cz, radius * (1f - 0.42f * progress), thickness * 0.38f,
+                            -rotation * 1.8f, 3.6f, rgb, dark, bright, 0.30f * envelope, 44);
+                } else if ("Portal".equals(style)) {
+                    // Swirling filled portal disc with a glowing rim.
+                    drawPortalDisc(buffer, matrix, cx, cy, cz, radius, rotation, 2.3f,
+                            rgb, dark, bright, 0.66f * envelope, 60);
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 1.55f, rotation, 0f,
+                            rgb, dark, bright, 0.34f * envelope, 64);
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness, -rotation, 0.4f,
+                            rgb, dark, bright, 0.92f * envelope, 72);
+                    drawCircle(buffer, matrix, cx, cy, cz, radius * 0.34f, thickness * 0.45f, rotation * 2f, 1.3f,
+                            rgb, dark, bright, 0.58f * envelope, 36);
+                } else if ("Snowflake".equals(style)) {
+                    // Frosty ring with six rotating crystalline spokes.
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 1.9f, rotation, 0f,
+                            rgb, dark, bright, 0.20f * envelope, 56);
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 0.85f, rotation, 0f,
+                            rgb, dark, bright, 0.78f * envelope, 64);
+                    drawSnowflakeSpokes(buffer, matrix, cx, cy, cz, radius, thickness,
+                            rotation * 0.75f, rgb, dark, bright, 0.90f * envelope);
+                } else {
+                    // Soft outer glow pass.
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness * 1.9f, rotation, 0f,
+                            rgb, dark, bright, 0.22f * envelope, 64);
+
+                    // Main gradient ring with a glowing core.
+                    drawCircle(buffer, matrix, cx, cy, cz, radius, thickness, rotation, 0f,
+                            rgb, dark, bright, 0.84f * envelope, 72);
+
+                    // A thinner inner echo adds depth to the gradient.
+                    drawCircle(buffer, matrix, cx, cy, cz, radius * 0.68f, thickness * 0.5f, -rotation, 1.9f,
+                            rgb, dark, bright, 0.34f * envelope, 48);
+                }
+            }
+        } finally {
+            try {
+                WorldRenderUtil.endTranslucentTriangles(buffer);
+            } finally {
+                WorldRenderUtil.popPose(matrices);
             }
         }
-        WorldRenderUtil.endTranslucentTriangles(buffer);
     }
 
     private static void drawCircle(BufferBuilder buffer, Matrix4f matrix, float cx, float cy, float cz,
@@ -244,6 +273,131 @@ public final class JumpCircles extends Module {
                 WorldRenderUtil.vertex(buffer, matrix, x01, cy, z01, rgb0, alphaOuter0);
             }
         }
+    }
+
+    /**
+     * Filled swirling disc used by the Portal style: a soft radial gradient from a
+     * bright core to the rim with a spiral colour sweep across it.
+     */
+    private static void drawPortalDisc(BufferBuilder buffer, Matrix4f matrix,
+                                       float cx, float cy, float cz,
+                                       float radius, float rotation, float phaseShift,
+                                       int rgb, int dark, int bright,
+                                       float peakAlpha, int segments) {
+        final float[] radial = {0.0f, 0.18f, 0.42f, 0.68f, 0.88f, 1.0f};
+        final float[] radialAlpha = {0.04f, 0.20f, 0.40f, 0.58f, 0.74f, 0.30f};
+        for (int ring = 0; ring < radial.length - 1; ring++) {
+            float r0 = radius * radial[ring];
+            float r1 = radius * radial[ring + 1];
+            float a0 = peakAlpha * radialAlpha[ring];
+            float a1 = peakAlpha * radialAlpha[ring + 1];
+            for (int i = 0; i < segments; i++) {
+                float angle0 = TAU * i / segments;
+                float angle1 = TAU * (i + 1) / segments;
+                float cos0 = (float) Math.cos(angle0);
+                float sin0 = (float) Math.sin(angle0);
+                float cos1 = (float) Math.cos(angle1);
+                float sin1 = (float) Math.sin(angle1);
+
+                int col00 = spiralColor(angle0, radial[ring], rotation, phaseShift, rgb, dark, bright);
+                int col10 = spiralColor(angle1, radial[ring], rotation, phaseShift, rgb, dark, bright);
+                int col01 = spiralColor(angle0, radial[ring + 1], rotation, phaseShift, rgb, dark, bright);
+                int col11 = spiralColor(angle1, radial[ring + 1], rotation, phaseShift, rgb, dark, bright);
+
+                WorldRenderUtil.vertex(buffer, matrix, cx + r0 * cos0, cy, cz + r0 * sin0, col00, a0);
+                WorldRenderUtil.vertex(buffer, matrix, cx + r1 * cos0, cy, cz + r1 * sin0, col01, a1);
+                WorldRenderUtil.vertex(buffer, matrix, cx + r1 * cos1, cy, cz + r1 * sin1, col11, a1);
+
+                WorldRenderUtil.vertex(buffer, matrix, cx + r0 * cos0, cy, cz + r0 * sin0, col00, a0);
+                WorldRenderUtil.vertex(buffer, matrix, cx + r1 * cos1, cy, cz + r1 * sin1, col11, a1);
+                WorldRenderUtil.vertex(buffer, matrix, cx + r0 * cos1, cy, cz + r0 * sin1, col10, a0);
+            }
+        }
+    }
+
+    private static int spiralColor(float angle, float radialFraction, float rotation, float phaseShift,
+                                   int rgb, int dark, int bright) {
+        float swirl = angle + rotation + radialFraction * 4.2f + phaseShift;
+        float wave = 0.5f + 0.5f * (float) Math.sin(swirl);
+        float secondary = 0.5f + 0.5f * (float) Math.sin(swirl * 2f + 1.1f);
+        float t = ColorUtil.clamp01(wave * 0.72f + secondary * 0.28f);
+        if (t < 0.5f) {
+            return ColorUtil.lerpRgb(dark, rgb, t * 2f);
+        }
+        return ColorUtil.lerpRgb(rgb, bright, (t - 0.5f) * 2f);
+    }
+
+    /**
+     * Six crystalline spokes with small side branches, used by the Snowflake style.
+     */
+    private static void drawSnowflakeSpokes(BufferBuilder buffer, Matrix4f matrix,
+                                            float cx, float cy, float cz,
+                                            float radius, float thickness, float rotation,
+                                            int rgb, int dark, int bright, float alpha) {
+        float innerStart = radius * 0.12f;
+        float spokeEnd = radius * 1.12f;
+        float halfWidth = Math.max(0.012f, thickness * 0.55f);
+        int centerColor = ColorUtil.lerpRgb(rgb, bright, 0.45f);
+        for (int k = 0; k < 6; k++) {
+            float angle = rotation + k * TAU / 6f;
+            float dx = (float) Math.cos(angle);
+            float dz = (float) Math.sin(angle);
+            int tipColor = k % 2 == 0 ? rgb : ColorUtil.lerpRgb(rgb, bright, 0.25f);
+
+            // Soft glow under the main spoke.
+            emitSpokeAt(buffer, matrix, cx, cy, cz, dx, dz, innerStart, spokeEnd,
+                    halfWidth * 2.4f, dark, dark, alpha * 0.16f);
+            // Main spoke.
+            emitSpokeAt(buffer, matrix, cx, cy, cz, dx, dz, innerStart, spokeEnd,
+                    halfWidth, centerColor, tipColor, alpha);
+
+            // Side branches at two positions along the arm.
+            for (int b = 0; b < 2; b++) {
+                float along = radius * (b == 0 ? 0.58f : 0.82f);
+                float branchLength = radius * (b == 0 ? 0.26f : 0.17f);
+                float startX = cx + dx * along;
+                float startZ = cz + dz * along;
+                float branchAngle = angle + (float) Math.PI / 3f;
+                float bx = (float) Math.cos(branchAngle);
+                float bz = (float) Math.sin(branchAngle);
+                emitSpokeAt(buffer, matrix, startX, cy, startZ, bx, bz, 0f, branchLength,
+                        halfWidth * 0.72f, centerColor, tipColor, alpha * 0.88f);
+                branchAngle = angle - (float) Math.PI / 3f;
+                bx = (float) Math.cos(branchAngle);
+                bz = (float) Math.sin(branchAngle);
+                emitSpokeAt(buffer, matrix, startX, cy, startZ, bx, bz, 0f, branchLength,
+                        halfWidth * 0.72f, centerColor, tipColor, alpha * 0.88f);
+            }
+        }
+    }
+
+    private static void emitSpokeAt(BufferBuilder buffer, Matrix4f matrix,
+                                    float cx, float cy, float cz,
+                                    float dx, float dz, float rStart, float rEnd,
+                                    float halfWidth, int innerColor, int outerColor, float alpha) {
+        float px = -dz;
+        float pz = dx;
+        float sx = cx + dx * rStart;
+        float sz = cz + dz * rStart;
+        float ex = cx + dx * rEnd;
+        float ez = cz + dz * rEnd;
+
+        float sLx = sx - px * halfWidth;
+        float sLz = sz - pz * halfWidth;
+        float sRx = sx + px * halfWidth;
+        float sRz = sz + pz * halfWidth;
+        float eLx = ex - px * halfWidth;
+        float eLz = ez - pz * halfWidth;
+        float eRx = ex + px * halfWidth;
+        float eRz = ez + pz * halfWidth;
+
+        WorldRenderUtil.vertex(buffer, matrix, sLx, cy, sLz, innerColor, alpha);
+        WorldRenderUtil.vertex(buffer, matrix, eLx, cy, eLz, outerColor, alpha);
+        WorldRenderUtil.vertex(buffer, matrix, eRx, cy, eRz, outerColor, alpha);
+
+        WorldRenderUtil.vertex(buffer, matrix, sLx, cy, sLz, innerColor, alpha);
+        WorldRenderUtil.vertex(buffer, matrix, eRx, cy, eRz, outerColor, alpha);
+        WorldRenderUtil.vertex(buffer, matrix, sRx, cy, sRz, innerColor, alpha);
     }
 
     private static int gradientColor(float angle, float rotation, float phaseShift,

@@ -1,10 +1,11 @@
 package ru.visualsplus.module.impl;
 
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
 import ru.visualsplus.module.Category;
 import ru.visualsplus.module.Module;
 import ru.visualsplus.module.setting.ModeSetting;
-import ru.visualsplus.module.setting.NumberSetting;
+import ru.visualsplus.module.setting.SliderSetting;
 import ru.visualsplus.util.ClientCompat;
 import ru.visualsplus.util.ColorUtil;
 
@@ -12,6 +13,10 @@ import ru.visualsplus.util.ColorUtil;
  * Client-side time-of-day override. The client world time is forced every tick,
  * so the vanilla sky, fog, sun/moon and lighting colours follow the chosen
  * mode without sending anything to the server.
+ * <p>
+ * The original world time is remembered when the module (or world) is first
+ * captured and restored when the module is disabled, when the world changes or
+ * when the player disconnects.
  */
 public final class Ambience extends Module {
     private static final long DAY_LENGTH = 24000L;
@@ -19,7 +24,7 @@ public final class Ambience extends Module {
 
     private final ModeSetting modeSetting = addSetting(new ModeSetting(
             "Time", "День", "День", "Закат", "Ночь", "Полночь"));
-    private final NumberSetting transitionSetting = addSetting(new NumberSetting(
+    private final SliderSetting transitionSetting = addSetting(new SliderSetting(
             "Transition", 10f, 0f, 40f, 1f));
 
     private long currentTime = -1L;
@@ -30,28 +35,61 @@ public final class Ambience extends Module {
     private int transitionElapsed;
     private int transitionLength;
 
+    private ClientWorld capturedWorld;
+    private long originalTime = -1L;
+
     public Ambience() {
         super("Ambience", "Client-side time of day, sky and fog ambience", Category.VISUALS, ColorUtil.VIOLET, false);
     }
 
-    @Override
-    protected void onEnable() {
+    private void resetTransition() {
         currentTime = -1L;
         lastTarget = -1L;
         transitioning = false;
+        transitionFrom = 0L;
+        transitionDelta = 0L;
+        transitionElapsed = 0;
+        transitionLength = 0;
+    }
+
+    private void captureWorld(ClientWorld world) {
+        capturedWorld = world;
+        originalTime = world == null ? -1L : ClientCompat.getTimeOfDay(world);
+    }
+
+    private void restoreCaptured() {
+        if (capturedWorld != null && originalTime >= 0L) {
+            ClientCompat.setTimeOfDay(capturedWorld, originalTime);
+        }
+        capturedWorld = null;
+        originalTime = -1L;
+    }
+
+    @Override
+    protected void onEnable() {
+        resetTransition();
     }
 
     @Override
     protected void onDisable() {
-        currentTime = -1L;
-        lastTarget = -1L;
-        transitioning = false;
+        restoreCaptured();
+        resetTransition();
     }
 
     @Override
     public void onTick(MinecraftClient client) {
         if (client.world == null) {
+            restoreCaptured();
+            resetTransition();
             return;
+        }
+
+        if (capturedWorld != client.world) {
+            // Restore the previous world before forgetting it (dimension change
+            // or reconnect), then remember the real time of the new world.
+            restoreCaptured();
+            resetTransition();
+            captureWorld(client.world);
         }
 
         int index = Math.max(0, Math.min(MODE_TIMES.length - 1, modeSetting.getIndex()));
