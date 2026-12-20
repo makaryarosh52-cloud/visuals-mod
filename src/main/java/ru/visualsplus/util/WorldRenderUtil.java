@@ -52,6 +52,7 @@ public final class WorldRenderUtil {
             if (buffer != null) {
                 BufferRenderer.drawWithGlobalProgram(buffer.end());
             }
+        } catch (IllegalStateException ignored) {
         } finally {
             restoreVanillaState();
         }
